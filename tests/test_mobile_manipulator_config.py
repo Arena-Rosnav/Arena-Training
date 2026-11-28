@@ -14,6 +14,7 @@ from rosnav_rl.cfg.parameters import AgentParameters
 from rosnav_rl.observations.data_sources.collectors import ImageColorCollector, JointStateCollector
 from rosnav_rl.observations.data_sources.generators import ObjectPoseTFGenerator
 from rosnav_rl.observations.factory.factory import ObservationFactory, set_object_pose_frames, set_robot_pose_frames
+from rosnav_rl.reward import RewardUnitFactory
 
 from arena_training.arena_rosnav_rl.trainer.arena_trainer import ArenaTrainer
 from arena_training.arena_rosnav_rl.utils.config import load_training_config
@@ -93,4 +94,7 @@ def test_the_manipulator_observations_build_the_arm_datasources(node):
     assert isinstance(sources["end_effector_pose"], ObjectPoseTFGenerator)
     assert isinstance(sources["joint_states"], JointStateCollector)
     assert isinstance(sources["wrist_color"], ImageColorCollector)
-    assert {"grasp_dist_angle"} <= sources.keys()
+    assert sources["left_fingertip_contact"].expiry == sources["right_fingertip_contact"].expiry == 0.2
+    reward_units = load_training_config(str(CONFIGS / "sb_mobile_manipulator_config.yaml")).agent_config.reward.reward_function_dict
+    required = {key for unit in reward_units for key in RewardUnitFactory.instantiate(unit).requires}
+    assert required - {"simulation_state_container"} <= sources.keys()
