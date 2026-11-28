@@ -140,7 +140,7 @@ datasources:
     type: GripperStateCollector
     params:
       topic: "gripper_controller/gripper_cmd/_action/feedback"
-      up_to_date_required: true
+      up_to_date_required: false
   
   last_arm_action:
     type: JointTrajectoryCollector
