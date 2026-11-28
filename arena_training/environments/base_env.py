@@ -720,6 +720,9 @@ class ArenaBaseEnv(ABC, gymnasium.Env):
         if self._cmd_vel_pub is not None:
             self._cmd_vel_pub.publish(Twist())
 
+        self._measured_positions.clear()
+        self._last_arm_targets.clear()
+
         for arm in self._arm_specs():
             if arm.stow_positions is not None and arm.controller in self._joint_trajectory_pubs:
                 trajectory = get_joint_trajectory_from_action(np.asarray(arm.stow_positions), arm.joint_names, self._stow_seconds(arm))
