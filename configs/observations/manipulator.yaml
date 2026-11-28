@@ -267,7 +267,7 @@ datasources:
       source_frame: robot_gripper_robotiq_85_right_finger_tip_link
   
   grasp_point:
-    type: GraspPointGnerator
+    type: GraspPointGenerator
     params: {}
 
   # ---------------------------------------------------------------------------
