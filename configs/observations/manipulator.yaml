@@ -161,14 +161,14 @@ datasources:
     type: ContactCollector
     params:
       topic: "gripper_left_finger/contact"
-      timeout: 0.2
+      expiry: 0.2
       up_to_date_required: false  
 
   right_fingertip_contact:
     type: ContactCollector
     params:
       topic: "gripper_right_finger/contact"
-      timeout: 0.2
+      expiry: 0.2
       up_to_date_required: false
   
 
