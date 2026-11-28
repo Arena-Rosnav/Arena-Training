@@ -88,12 +88,11 @@ agent_config:
         _on_safe_dist_violation: true
       collision:
         reward: -15
-      arm_goal_reached:
+      grasp:
         reward: 20
-      arm_approach_goal:
+      arm_reach:
         pos_factor: 0.3
         neg_factor: 0.4
-        _goal_update_threshold: 0.25
 
 # CONTAINS THE FRAMEWORK CONFIGURATION FOR TRAINING 
 arena_cfg:
