@@ -95,6 +95,6 @@ def test_the_manipulator_observations_build_the_arm_datasources(node):
     assert isinstance(sources["joint_states"], JointStateCollector)
     assert isinstance(sources["wrist_color"], ImageColorCollector)
     assert sources["left_fingertip_contact"].expiry == sources["right_fingertip_contact"].expiry == 0.2
-    reward_units = load_training_config(str(CONFIGS / "sb_mobile_manipulator_config.yaml")).agent_config.reward.reward_function_dict
+    reward_units = loads_yaml((CONFIGS / "sb_mobile_manipulator_config.yaml").read_text())["agent_config"]["reward"]["reward_function_dict"]
     required = {key for unit in reward_units for key in RewardUnitFactory.instantiate(unit).requires}
     assert required - {"simulation_state_container"} <= sources.keys()
