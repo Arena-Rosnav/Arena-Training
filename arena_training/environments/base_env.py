@@ -23,6 +23,7 @@ from control_msgs.action import GripperCommand
 from geometry_msgs.msg import Twist
 from rclpy.action import ActionClient
 from rclpy.client import Client
+from rclpy.impl.rcutils_logger import RcutilsLogger
 from rclpy.publisher import Publisher
 from rclpy.task import Future
 from rosnav_rl.cfg.action_spaces import CompositeActionSpace, GripperActionSpace, ManipulatorActionSpace
@@ -63,6 +64,7 @@ _LOCKSTEP = "/arena/sim_lifecycle/lockstep"
 _GATE_WARMUP_STEPS = 20
 _GATE_MIN_STAMPS = 5
 _GATE_PERIOD_MARGIN = 1.5
+_GRIPPER_WAIT_LOG_PERIOD = 10.0
 
 
 def call_sync[ResponseT](client: Client, request: object, response_type: type[ResponseT], timeout: float | None, name: str) -> ResponseT | None:
@@ -100,6 +102,22 @@ def start_driven_lockstep(client: Client, timeout: float, attempts: int = 3) -> 
             raise RuntimeError(f"lockstep/start refused: {response.error_msg}")
         return
     raise RuntimeError(f"lockstep/start timed out {attempts} times after {timeout}s each")
+
+
+def wait_for_action_server(client: ActionClient, timeout: float | None, logger: RcutilsLogger, name: str) -> None:
+    """Waits for the action server up to `timeout` seconds (None waits forever), warning every `_GRIPPER_WAIT_LOG_PERIOD` seconds, and raises at the deadline."""
+    start = time.monotonic()
+    while True:
+        waited = time.monotonic() - start
+        period = _GRIPPER_WAIT_LOG_PERIOD if timeout is None else min(_GRIPPER_WAIT_LOG_PERIOD, max(timeout - waited, 0.0))
+        if client.wait_for_server(timeout_sec=period):
+            if waited >= _GRIPPER_WAIT_LOG_PERIOD:
+                logger.warning(f"{name} is up after {time.monotonic() - start:.1f} s")
+            return
+        waited = time.monotonic() - start
+        if timeout is not None and waited >= timeout:
+            raise RuntimeError(f"{name} not available after {waited:.1f} s")
+        logger.warning(f"{name} not available after {waited:.1f} s, still waiting")
 
 
 def gate_period(stamps: list[float], floor: float) -> float | None:
@@ -160,6 +178,7 @@ class ArenaBaseEnv(ABC, gymnasium.Env):
         Param[float]("service_wait_timeout", 30.0, "Seconds to wait for a runtime service to appear (negative = no limit)."),
         Param[float]("episode_wait_timeout", 60.0, "Seconds to wait for the next episode to start (negative = no limit)."),
         Param[float]("fleet_wait_timeout", 60.0, "Seconds to wait for the robot fleet to be published (negative = no limit)."),
+        Param[float]("gripper_wait_timeout", 120.0, "Seconds a reset waits for each gripper action server (negative = no limit)."),
     )
 
     def __init__(
@@ -798,8 +817,7 @@ class ArenaBaseEnv(ABC, gymnasium.Env):
         """Waits for every gripper action server and sends it the open position."""
         for gripper in self._gripper_specs():
             client = self._gripper_action_clients[gripper.controller]
-            if not client.wait_for_server(timeout_sec=10.0):
-                raise RuntimeError(f"Gripper action server '{gripper.controller}/gripper_cmd' not available after 10s")
+            wait_for_action_server(client, self._timeout_param("gripper_wait_timeout"), self.node.get_logger(), f"[{self.env_ns.to_string()}] gripper action server '{gripper.controller}/gripper_cmd'")
             client.send_goal_async(get_gripper_command(gripper.positions["open"], gripper.max_effort))
 
     def close(self):
