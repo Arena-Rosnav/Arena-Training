@@ -19,6 +19,10 @@ dependencies = [
     "optuna>=3.0.0,<6.0.0",
     # Scientific Computing
     "scipy>=1.10.0,<2.0.0",
+    # Batched training
+    "warp-lang",
+    "pillow",
+    "pyyaml",
     # Utilities
     "attrs",
     "pydantic>=2.10.6,<3.0.0",

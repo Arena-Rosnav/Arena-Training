@@ -105,6 +105,39 @@ Config resolution order:
 
 Training metrics are logged to **Weights & Biases** automatically. Trained agents are saved to `agents/<agent_name>/` (`training_config.yaml` + `best_model.zip`).
 
+### Batched training (no ROS)
+
+`train_batched.py` trains on flatsim's batched core (`flatsim.batch.BatchSim`):
+thousands of envs step and scan in one Warp launch, with no simulator, runtime
+or ROS in the loop. `arena train` does not reach it, run the script directly:
+
+```bash
+ros2 run arena_training train_batched.py --config sb_training_config.yaml --world map_empty --device cuda:0 --seed 0
+```
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--config` | `sb_training_config.yaml` | training config, resolved like `train_agent.py` |
+| `--world` | `map_empty` | arena_simulation_setup world whose level-0 map and zones the envs run on |
+| `--device` | first CUDA device, else `cpu` | Warp device of the batched core, `cpu` or `cuda:N` |
+| `--seed` | `0` | episode placement and map draw seed |
+| `--physics-dt` | `0.0333` | physics step in seconds, the control step is `1 / control_hz` |
+
+It writes the same agent directory as `train_agent.py` (`training_config.yaml`,
+`last_model.zip`, `tick_<n>.zip` at `callbacks.checkpoint_ticks`) plus
+`episodes.csv`, one row per finished episode: `timesteps`, `wall_s`, `length`,
+`success`, `reason`, `return`. Limits:
+
+- Observation spaces: `ReducedLaserScanSpace`, `DistAngleToSubgoalSpace`,
+  `DistAngleToGoalSpace` and `LastActionSpace`, others raise.
+- Reward units: `RewardGoalReached`, `RewardSafeDistance`,
+  `RewardFactoredSafeDistance`, `RewardApproachGoal` and `RewardCollision`,
+  others raise.
+- `action_chunk` 1 only.
+- Only `task.staged.starting_stage` of the curriculum runs, static obstacles as
+  discs and dynamic ones as pedestrians. `stage_ticks` raises, and
+  `periodic_evaluation` is skipped with a warning.
+
 ### Available training configs (`arena_training/configs/`)
 
 | File | Description |
