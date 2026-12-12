@@ -6,6 +6,7 @@ import posixpath
 import threading
 import time
 from abc import ABC
+from collections.abc import Callable
 from typing import Any, cast
 
 import gymnasium
@@ -26,6 +27,7 @@ from rclpy.client import Client
 from rclpy.impl.rcutils_logger import RcutilsLogger
 from rclpy.publisher import Publisher
 from rclpy.task import Future
+from rclpy.time import Time
 from rosnav_rl.cfg.action_spaces import CompositeActionSpace, GripperActionSpace, ManipulatorActionSpace
 from rosnav_rl.cfg.parameters import AgentParameters
 from rosnav_rl.observations import DONE_REASONS
@@ -62,6 +64,8 @@ from arena_training.arena_rosnav_rl.utils.type_alias.observation import Informat
 _GRACE_STEPS = 3
 _LOCKSTEP = "/arena/sim_lifecycle/lockstep"
 _GATE_WARMUP_STEPS = 20
+_RESET_MAX_SIM_STEPS = 20  # sim steps a lockstep reset may take to see the new episode
+_RESET_POLL_SECONDS = 0.05  # wall seconds a message may take to arrive before the next sim step
 _GATE_MIN_STAMPS = 5
 _GATE_PERIOD_MARGIN = 1.5
 _GRIPPER_WAIT_LOG_PERIOD = 10.0
@@ -145,6 +149,19 @@ def suppress_grace_collision(steps: int, reward: float, done: bool, info: Inform
             unit._collision_latched = False
             reward -= reward_function.state.reward_overview.pop(type(unit).__name__, 0.0)
     return reward, False
+
+
+def wait_for_episode_stamp(wait: Callable[[Time, float | None], bool], stamp: Time, timeout: float | None, step_sim: Callable[[], None] | None = None) -> bool:
+    """Blocks until the observations are stamped at or after `stamp`, False on timeout.
+
+    A lockstep sim stands still between gym steps, so no new message comes on its own: `step_sim` advances it until one does.
+    """
+    if step_sim is not None:
+        for _ in range(_RESET_MAX_SIM_STEPS):
+            if wait(stamp, _RESET_POLL_SECONDS):
+                return True
+            step_sim()
+    return wait(stamp, timeout)
 
 
 class ArenaBaseEnv(ABC, gymnasium.Env):
@@ -798,7 +815,7 @@ class ArenaBaseEnv(ABC, gymnasium.Env):
             self._reward_function.reset()
             self._model_space_manager.reset_spaces()
 
-            if self._latest_episode is not None and not self.observation_collector.wait_for_stamp(rclpy.time.Time.from_msg(self._latest_episode.start_time), self._timeout_param("service_wait_timeout")):
+            if self._latest_episode is not None and not wait_for_episode_stamp(self.observation_collector.wait_for_stamp, rclpy.time.Time.from_msg(self._latest_episode.start_time), self._timeout_param("service_wait_timeout"), self.step_sim if self._lockstep else None):
                 self.node.get_logger().warn(f"[{self.env_ns.to_string()}] no sensor message from episode {self._latest_episode.episode_id} yet, the first observation may predate the reset")
 
             # Get the initial observation after reset.
