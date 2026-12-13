@@ -12,22 +12,33 @@ from arena_training.arena_rosnav_rl.cfg.arena_cfg.robot import RobotCfg
 
 
 def config_lanes(config_path: Path) -> int:
-    """Number of runtimes a training config asks for under lanes, 0 when its envs share one runtime."""
-    general = GeneralCfg(**((yaml.safe_load(config_path.read_text()) or {}).get("arena_cfg") or {}).get("general") or {})
-    return general.n_envs if general.lanes else 0
+    """Number of runtimes a training config asks for under lanes, 0 when its envs share one runtime, refusing lanes outside Stable Baselines3."""
+    config = yaml.safe_load(config_path.read_text()) or {}
+    general = GeneralCfg(**(config.get("arena_cfg") or {}).get("general") or {})
+    if not general.lanes:
+        return 0
+    framework = ((config.get("agent_config") or {}).get("framework") or {}).get("name", "stable_baselines3")
+    if framework != "stable_baselines3":
+        raise ValueError(f"lanes run on the SB3 vec env only, {config_path} trains with {framework}")
+    return general.n_envs
 
 
 LANE_DOMAINS_ENV = "ARENA_LANE_DOMAINS"
 _CLAIM_RE = re.compile(r"__d(\d+)\.claim$")
-_LANE_CLAIM_RE = re.compile(r".+ training lanes, pid \d+\n")
+_LANE_CLAIM_RE = re.compile(rb".+ training lanes, pid \d+\n")
+
+
+def _ephemeral_start() -> int:
+    """First port of the ephemeral range, 32768 when unreadable."""
+    try:
+        return int(Path("/proc/sys/net/ipv4/ip_local_port_range").read_text().split()[0])
+    except (OSError, ValueError, IndexError):
+        return 32768
 
 
 def bound_domains() -> set[int]:
     """ROS domains with a bound RTPS port (7400 + 250 * domain + offset) in this network namespace, below the ephemeral port range."""
-    try:
-        ephemeral = int(Path("/proc/sys/net/ipv4/ip_local_port_range").read_text().split()[0])
-    except (OSError, ValueError, IndexError):
-        ephemeral = 32768
+    ephemeral = _ephemeral_start()
     domains: set[int] = set()
     for table in ("/proc/net/udp", "/proc/net/udp6"):
         try:
@@ -49,31 +60,38 @@ def domain_claims_dir(environ: Mapping[str, str] = os.environ) -> str:
     return os.path.join(os.path.dirname(ws) if ws else os.path.expanduser("~"), "tmp", "box-lanes")
 
 
-def _released(path: str) -> bool:
-    """Whether path is a lanes claim whose launch no longer holds its lock, removing such a claim."""
+def _held(path: str) -> bool | None:
+    """Whether path is a lanes claim whose launch still holds its lock, None for any other claim, removing a lanes claim nobody holds."""
     try:
-        with open(path) as claim:
+        with open(path, "rb") as claim:
             if not _LANE_CLAIM_RE.fullmatch(claim.read()):
-                return False
+                return None
             try:
                 fcntl.flock(claim, fcntl.LOCK_SH | fcntl.LOCK_NB)
             except BlockingIOError:
-                return False
+                return True
             with contextlib.suppress(OSError):
                 if os.path.samestat(os.fstat(claim.fileno()), os.stat(path)):
                     os.unlink(path)
-            return True
+            return False
     except FileNotFoundError:
-        return True
-    except OSError:
         return False
+    except OSError:
+        return None
 
 
 def claimed_domains(claims_dir: str, own: str | None) -> set[int]:
-    """ROS domains a claim file `<owner>__<lane>__d<domain>.claim` in claims_dir books, except the claims of `own` (`<owner>__<lane>`) and lanes claims of dead launches."""
+    """ROS domains the claim files `<owner>__<lane>__d<domain>.claim` in claims_dir book: lanes claims of live launches, and every other claim but those of `own` (`<owner>__<lane>`)."""
     if not os.path.isdir(claims_dir):
         return set()
-    return {int(m[1]) for name in os.listdir(claims_dir) if (m := _CLAIM_RE.search(name)) and not (own and name.startswith(f"{own}__d")) and not _released(os.path.join(claims_dir, name))}
+    domains = set()
+    for name in os.listdir(claims_dir):
+        if not (m := _CLAIM_RE.search(name)):
+            continue
+        held = _held(os.path.join(claims_dir, name))
+        if held or (held is None and not (own and re.fullmatch(rf"{re.escape(own)}__d\d+\.claim", name))):
+            domains.add(int(m[1]))
+    return domains
 
 
 def book_domains(claims_dir: str, owner: str, domains: list[int]) -> list[tuple[Path, int]]:
@@ -91,12 +109,35 @@ def book_domains(claims_dir: str, owner: str, domains: list[int]) -> list[tuple[
     return claims
 
 
-def free_lane_domains(n_lanes: int, base_domain: int, taken: set[int]) -> list[int]:
-    """The trainer's domain for lane 0, then the lowest domains from 2 to 232 that are neither the trainer's nor taken."""
-    free = [d for d in range(2, 233) if d != base_domain and d not in taken][: n_lanes - 1]
+def free_lane_domains(n_lanes: int, base_domain: int, taken: set[int], end: int = 101) -> list[int]:
+    """The trainer's domain for lane 0, then the lowest domains from 2 below end that are neither the trainer's nor taken."""
+    free = [d for d in range(2, end) if d != base_domain and d not in taken][: n_lanes - 1]
     if len(free) < n_lanes - 1:
-        raise RuntimeError(f"lanes need {n_lanes - 1} free ROS domains besides the trainer's {base_domain}, only {len(free)} of 2-232 are neither bound nor claimed")
+        raise RuntimeError(f"lanes need {n_lanes - 1} free ROS domains besides the trainer's {base_domain}, only {len(free)} of 2-{end - 1} are neither bound nor claimed")
     return [base_domain, *free]
+
+
+def fork_domains(environ: Mapping[str, str] = os.environ) -> set[int]:
+    """ROS domains `arena fork` gave its forks in `<fork>/domain` under ARENA_FORKS_DIR, else build/.forks in ARENA_WS_DIR."""
+    ws = environ.get("ARENA_WS_DIR")
+    root = environ.get("ARENA_FORKS_DIR") or (os.path.join(ws, "build", ".forks") if ws else "")
+    domains: set[int] = set()
+    for name in os.listdir(root) if root and os.path.isdir(root) else []:
+        with contextlib.suppress(OSError, ValueError):
+            domains.add(int(Path(root, name, "domain").read_text()))
+    return domains
+
+
+def book_lane_domains(claims_dir: str, owner: str, n_lanes: int, base_domain: int, reserved: set[int]) -> tuple[list[int], list[tuple[Path, int]]]:
+    """Lane domains as free_lane_domains picks them besides reserved and their claims, picked and booked under an exclusive lock on claims_dir."""
+    os.makedirs(claims_dir, exist_ok=True)
+    lock = os.open(os.path.join(claims_dir, ".lanes.lock"), os.O_RDONLY | os.O_CREAT, 0o666)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        domains = free_lane_domains(n_lanes, base_domain, reserved | bound_domains() | claimed_domains(claims_dir, owner), (_ephemeral_start() - 7400) // 250)
+        return domains, book_domains(claims_dir, owner, domains[1:])
+    finally:
+        os.close(lock)
 
 
 def lane_domains(general: GeneralCfg, environ: Mapping[str, str] = os.environ) -> list[int] | None:

@@ -10,6 +10,7 @@ import rclpy
 import rclpy.executors
 import rclpy.qos
 from arena_rclpy_mixins.Async import AsyncNode, ClientWrapper
+from arena_runtime.env.constants import Constants
 from arena_runtime_msgs.srv import SpawnEnv
 from rclpy.context import Context
 from rclpy.node import Node
@@ -76,8 +77,8 @@ def spawn_envs(n_envs: int, per_env_launch_args: list[list[str]], context: Conte
 
 
 def lane_env_namespace(lane: int) -> str:
-    """Env node namespace of lane i, distinct across the lanes."""
-    return f"arena/env_{lane}/arena_env_node"
+    """Env node name of lane i, distinct across the lanes."""
+    return f"arena/env_{lane}/{Constants.ENV_NODE_NAMESPACE}"
 
 
 def _spawn_lane_env(domain: int, launch_args: list[str], timeout: float, namespace: str) -> str:
@@ -99,18 +100,7 @@ def spawn_lane_envs(domains: list[int], per_env_launch_args: list[list[str]], ti
 
 
 def wait_for_simulation(timeout: float = 120.0, context: Context | None = None) -> bool:
-    """Block until the simulation is fully loaded.
-
-    Waits for the first message on ``/clock`` which Gazebo (and other
-    simulators) only starts publishing once the physics engine is ready.
-
-    Args:
-        timeout: Maximum seconds to wait before giving up.
-        context: ROS context of the domain to watch, None for the default one.
-
-    Returns:
-        ``True`` if the clock was received, ``False`` on timeout.
-    """
+    """Whether a first ``/clock`` message arrived on context (the default one when None) within timeout seconds."""
     logger.info("Waiting for simulation (listening for /clock)...")
     event = threading.Event()
 

@@ -87,6 +87,10 @@ class _OwnSimEnv(gym.Env):
         return np.array([self._advanced], dtype=np.float32), 0.0, False, False, {}
 
 
+def _free_domains(n: int) -> list[int]:
+    return free_lane_domains(n + 1, 0, bound_domains() | claimed_domains(domain_claims_dir(), None))[1:]
+
+
 def _write_config(path: Path, general: dict) -> Path:
     path.write_text(yaml.safe_dump({"arena_cfg": {"general": general}}))
     return path
@@ -106,12 +110,30 @@ def test_lanes_after_the_first_skip_interactive_taken_and_trainer_domains():
         free_lane_domains(3, 0, set(range(2, 232)))
 
 
+def test_lanes_stay_below_the_domains_whose_ports_reach_the_ephemeral_range():
+    assert free_lane_domains(2, 0, set(range(2, 100))) == [0, 100]
+    with pytest.raises(RuntimeError):
+        free_lane_domains(2, 0, set(range(2, 101)))
+    assert free_lane_domains(2, 0, set(range(2, 10)), 11) == [0, 10]
+
+
 def test_claims_book_domains_except_the_run_own(tmp_path):
     for name in ("multi-env__p5__d7.claim", "repos__decouple__d8.claim", "notes.txt"):
         (tmp_path / name).write_text("")
     assert claimed_domains(str(tmp_path), "repos__decouple") == {7}
     assert claimed_domains(str(tmp_path), None) == {7, 8}
     assert claimed_domains(str(tmp_path / "missing"), None) == set()
+
+
+def test_a_claim_of_another_lane_named_like_a_domain_counts(tmp_path):
+    for name in ("voshch__dreamer__d30.claim", "voshch__d31.claim"):
+        (tmp_path / name).write_text("")
+    assert claimed_domains(str(tmp_path), "voshch") == {30}
+
+
+def test_a_claim_that_is_not_utf8_counts(tmp_path):
+    (tmp_path / "papers__lane__d12.claim").write_bytes(b"\xff\xfe")
+    assert claimed_domains(str(tmp_path), None) == {12}
 
 
 def test_claims_default_to_the_dir_arena_fork_reads():
@@ -146,6 +168,48 @@ def test_a_claim_of_a_killed_launch_no_longer_books_its_domain(tmp_path):
         os.close(fd)
 
 
+_LANES_AND_HOLD = """
+import os, sys, time
+from launch import LaunchContext
+from launch.actions import LogInfo, SetEnvironmentVariable
+from launch.utilities import perform_substitutions
+from arena_training.arena_rosnav_rl.utils.lane_launch import lane_actions
+print("ready", flush=True)
+while not os.path.exists(sys.argv[2]):
+    time.sleep(0.001)
+actions = lane_actions(3, {"ROS_DOMAIN_ID": sys.argv[3], "ARENA_DOMAIN_CLAIMS_DIR": sys.argv[1]}, os.path.join(sys.argv[1], "log"), lambda: LogInfo(msg="runtime"))
+print(next(perform_substitutions(LaunchContext(), a.value) for a in actions if isinstance(a, SetEnvironmentVariable)), flush=True)
+sys.stdin.read()
+"""
+
+
+def test_lanes_launches_started_together_book_disjoint_domains(tmp_path):
+    for trial in range(5):
+        go = tmp_path / f"go{trial}"
+        children = [subprocess.Popen([sys.executable, "-c", _LANES_AND_HOLD, str(tmp_path / f"claims{trial}"), str(go), str(40 + i)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=_child_env()) for i in range(4)]
+        try:
+            assert [c.stdout.readline() for c in children] == ["ready\n"] * 4
+            go.touch()
+            picked = [c.stdout.readline().strip().split(",")[1:] for c in children]
+        finally:
+            for child in children:
+                child.stdin.close()
+                child.wait(timeout=30)
+        assert all(len(p) == 2 for p in picked)
+        assert len({d for p in picked for d in p}) == 8
+
+
+def test_a_live_lanes_claim_counts_for_a_launch_of_the_same_owner(tmp_path):
+    (tmp_path / "lanes-killed__d10.claim").write_text("")
+    child = subprocess.Popen([sys.executable, "-c", _BOOK_AND_WAIT, str(tmp_path)], stdout=subprocess.PIPE, text=True, env=_child_env())
+    try:
+        assert child.stdout.readline() == "booked\n"
+        assert claimed_domains(str(tmp_path), "lanes-killed") == {9}
+    finally:
+        child.kill()
+        child.wait()
+
+
 def test_a_bound_rtps_port_marks_its_domain_taken():
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
@@ -172,21 +236,30 @@ def test_config_lanes_counts_runtimes_only_under_lanes(tmp_path):
     assert config_lanes(tmp_path / "empty.yaml") == 0
 
 
+def test_config_lanes_refuse_dreamerv3_before_any_runtime_starts(tmp_path):
+    config = tmp_path / "dreamer.yaml"
+    config.write_text(yaml.safe_dump({"agent_config": {"framework": {"name": "dreamerv3"}}, "arena_cfg": {"general": {"n_envs": 2, "lanes": True}}}))
+    with pytest.raises(ValueError, match="SB3 vec env only"):
+        config_lanes(config)
+
+
 def test_lanes_refuse_debug_mode():
     with pytest.raises(ValidationError):
         GeneralCfg(n_envs=2, lanes=True, debug_mode=True)
 
 
 def test_every_worker_joins_its_lane_domain():
-    venv = DelayedSubprocVecEnv([_DomainEnv for _ in range(3)], start_method="forkserver", domains=[57, 58, 59])
+    domains = _free_domains(3)
+    venv = DelayedSubprocVecEnv([_DomainEnv for _ in range(3)], start_method="forkserver", domains=domains)
     try:
-        np.testing.assert_array_equal(venv.reset()[:, 0], [57, 58, 59])
+        np.testing.assert_array_equal(venv.reset()[:, 0], domains)
     finally:
         venv.close()
 
 
 def test_lane_workers_each_advance_their_own_sim():
-    venv = DelayedSubprocVecEnv([_OwnSimEnv for _ in range(3)], start_method="forkserver", domains=[57, 58, 59])
+    domains = _free_domains(3)
+    venv = DelayedSubprocVecEnv([_OwnSimEnv for _ in range(3)], start_method="forkserver", domains=domains)
     try:
         venv.reset()
         for _ in range(4):
@@ -215,7 +288,7 @@ for action in actions:
         if isinstance(e, SetEnvironmentVariable):
             env.setdefault(perform_substitutions(context, e.name), []).append(perform_substitutions(context, e.value))
 claims_dir = os.environ["ARENA_DOMAIN_CLAIMS_DIR"]
-claims = sorted(os.listdir(claims_dir)) if os.path.isdir(claims_dir) else []
+claims = sorted(n for n in os.listdir(claims_dir) if n.endswith(".claim")) if os.path.isdir(claims_dir) else []
 for action in actions:
     if isinstance(action, RegisterEventHandler):
         action.event_handler.handle(Shutdown(), context)
@@ -247,6 +320,18 @@ def test_lane_actions_hand_train_agent_the_domains_the_runtimes_run_on(tmp_path)
     assert len(set(_env_values(actions, context, "ROS_LOG_DIR"))) == 3
 
 
+def test_lane_actions_skip_the_domains_of_forks(tmp_path):
+    for fork, domain in (("p1", "2"), ("p2", "3"), ("releases", "")):
+        (tmp_path / "forks" / fork).mkdir(parents=True)
+        if domain:
+            (tmp_path / "forks" / fork / "domain").write_text(domain)
+    environment = {"ROS_DOMAIN_ID": "40", "ARENA_DOMAIN_CLAIMS_DIR": str(tmp_path / "claims"), "ARENA_FORKS_DIR": str(tmp_path / "forks")}
+    actions = lane_actions(3, environment, str(tmp_path / "log"), lambda: LogInfo(msg="runtime"))
+    picked = _env_values(actions, LaunchContext(), "ARENA_LANE_DOMAINS")[0].split(",")
+    assert not {"2", "3"} & set(picked)
+    next(a for a in actions if isinstance(a, RegisterEventHandler)).event_handler.handle(Shutdown(), LaunchContext())
+
+
 def test_lane_actions_book_the_picked_domains_until_shutdown(tmp_path):
     first = lane_actions(3, {"ROS_DOMAIN_ID": "40", "ARENA_DOMAIN_CLAIMS_DIR": str(tmp_path), "ARENA_DOMAIN_CLAIM_OWNER": "repos__decouple"}, str(tmp_path / "log"), lambda: LogInfo(msg="runtime"))
     context = LaunchContext()
@@ -263,9 +348,9 @@ def test_lane_actions_book_the_picked_domains_until_shutdown(tmp_path):
 def test_lane_actions_book_into_the_default_claims_dir_without_the_variable(tmp_path):
     actions = lane_actions(2, {"ROS_DOMAIN_ID": "40", "HOST_ARENA_WS_DIR": str(tmp_path / "arena_ws"), "ARENA_DOMAIN_CLAIM_OWNER": "repos__chain"}, str(tmp_path / "log"), lambda: LogInfo(msg="runtime"))
     picked = _env_values(actions, LaunchContext(), "ARENA_LANE_DOMAINS")[0].split(",")
-    assert [p.name for p in (tmp_path / "tmp" / "box-lanes").iterdir()] == [f"repos__chain__d{picked[1]}.claim"]
+    assert [p.name for p in (tmp_path / "tmp" / "box-lanes").glob("*.claim")] == [f"repos__chain__d{picked[1]}.claim"]
     next(a for a in actions if isinstance(a, RegisterEventHandler)).event_handler.handle(Shutdown(), LaunchContext())
-    assert not list((tmp_path / "tmp" / "box-lanes").iterdir())
+    assert not list((tmp_path / "tmp" / "box-lanes").glob("*.claim"))
 
 
 def test_launch_starts_one_runtime_per_lane_on_the_domains_it_hands_train_agent(tmp_path):
@@ -276,7 +361,7 @@ def test_launch_starts_one_runtime_per_lane_on_the_domains_it_hands_train_agent(
     assert picked[0] == os.environ.get("ROS_DOMAIN_ID", "0")
     assert all(int(d) >= 2 for d in picked[1:])
     assert sorted(int(name.rsplit("__d", 1)[1].removesuffix(".claim")) for name in launched["claims"]) == sorted(map(int, picked[1:]))
-    assert not list((tmp_path / "claims").iterdir())
+    assert not list((tmp_path / "claims").glob("*.claim"))
 
 
 def test_every_lane_logs_into_its_own_directory(tmp_path):
@@ -292,8 +377,9 @@ def test_launch_starts_one_shared_runtime_without_lanes(tmp_path):
 
 
 def test_lane_supervisor_reaches_the_env_node_of_every_lane():
+    trainer_domain, env_domain = _free_domains(2)
     env_context = Context()
-    rclpy.init(context=env_context, domain_id=4)
+    rclpy.init(context=env_context, domain_id=env_domain)
     env_node = rclpy.create_node("arena_env_node", namespace=lane_env_namespace(1).rsplit("/", 1)[0], context=env_context)
     env_node.declare_parameter("stage", 0)
     executor = SingleThreadedExecutor(context=env_context)
@@ -301,9 +387,9 @@ def test_lane_supervisor_reaches_the_env_node_of_every_lane():
     spin_thread = threading.Thread(target=executor.spin, daemon=True)
     spin_thread.start()
     trainer_context = Context()
-    rclpy.init(context=trainer_context, domain_id=3)
+    rclpy.init(context=trainer_context, domain_id=trainer_domain)
     env_fqn = f"/{lane_env_namespace(1)}"
-    supervisor = LaneSupervisorNode("lane_supervisor_test", lanes={env_fqn: 4}, context=trainer_context)
+    supervisor = LaneSupervisorNode("lane_supervisor_test", lanes={env_fqn: env_domain}, context=trainer_context)
     supervisor.start_spinning()
     try:
         client = supervisor.create_client(SetParameters, f"{env_fqn}/set_parameters")
