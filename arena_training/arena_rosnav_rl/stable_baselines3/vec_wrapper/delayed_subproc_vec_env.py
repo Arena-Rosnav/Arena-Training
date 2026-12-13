@@ -219,10 +219,26 @@ class DelayedSubprocVecEnv(SubprocVecEnv):
         self._restarted[idx] = self._restart_worker(idx)
         return False
 
+    def _apply_actions(self, actions: np.ndarray) -> None:
+        """Send every worker its action before reading any reply, restarting the dead ones."""
+        sent = []
+        for idx, action in enumerate(actions):
+            try:
+                self.remotes[idx].send(("env_method", ("apply_action", (action,), {})))
+                sent.append(idx)
+            except (BrokenPipeError, ConnectionResetError):
+                self._restarted[idx] = self._restart_worker(idx)
+        for idx in sent:
+            try:
+                if not _is_worker_error(self.remotes[idx].recv()):
+                    continue
+            except (EOFError, ConnectionResetError):
+                pass
+            self._restarted[idx] = self._restart_worker(idx)
+
     def step_async(self, actions: np.ndarray) -> None:
         if self._gathered:
-            for index, action in enumerate(actions):
-                self._call_or_restart(index, "apply_action", action)
+            self._apply_actions(actions)
             if not self._call_or_restart(0, "step_sim"):
                 self._call_or_restart(0, "step_sim")
         for idx, action in enumerate(actions):
