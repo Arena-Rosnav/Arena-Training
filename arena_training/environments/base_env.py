@@ -21,6 +21,7 @@ from arena_runtime_msgs.srv import LifecycleHold as LifecycleHoldSrv
 from arena_runtime_msgs.srv import LockstepAdvance, LockstepRegister, LockstepStart, ResetEpisode
 from control_msgs.action import GripperCommand
 from geometry_msgs.msg import Twist
+from rcl_interfaces.srv import GetParameters
 from rclpy.action import ActionClient
 from rclpy.client import Client
 from rclpy.impl.rcutils_logger import RcutilsLogger
@@ -62,6 +63,7 @@ from arena_training.arena_rosnav_rl.utils.type_alias.observation import Informat
 _GRACE_STEPS = 3
 _LOCKSTEP = "/arena/sim_lifecycle/lockstep"
 _GATE_WARMUP_STEPS = 20
+_TF_NAMESPACE_TIMEOUT_S = 30.0
 _GATE_MIN_STAMPS = 5
 _GATE_PERIOD_MARGIN = 1.5
 _GRIPPER_WAIT_LOG_PERIOD = 10.0
@@ -90,6 +92,30 @@ def call_sync[ResponseT](client: Client, request: object, response_type: type[Re
     result = result_container["result"]
     assert isinstance(result, response_type)
     return result
+
+
+def env_tf_namespace(env_node: str, timeout: float) -> str:
+    """The env node's tf_namespace parameter, empty when the env's tf lives on the global /tf."""
+    probe = rclpy.create_node(f"{env_node.strip('/').replace('/', '_')}_tf_probe")
+    try:
+        client = probe.create_client(GetParameters, f"{env_node}/get_parameters")
+        if not client.wait_for_service(timeout_sec=timeout):
+            raise RuntimeError(f"{env_node}/get_parameters not available after {timeout}s")
+        future = client.call_async(GetParameters.Request(names=["tf_namespace"]))
+        rclpy.spin_until_future_complete(probe, future, timeout_sec=timeout)
+        response = future.result()
+        if response is None or not response.values:
+            raise RuntimeError(f"{env_node} did not answer its tf_namespace within {timeout}s")
+        return response.values[0].string_value
+    finally:
+        probe.destroy_node()
+
+
+def tf_remap_args(tf_namespace: str) -> list[str]:
+    """ROS arguments that move /tf and /tf_static under tf_namespace, none for the global topics."""
+    if not tf_namespace:
+        return []
+    return ["--ros-args", *(arg for topic in ("/tf", "/tf_static") for arg in ("-r", f"{topic}:={tf_namespace}{topic}"))]
 
 
 def start_driven_lockstep(client: Client, timeout: float, attempts: int = 3) -> None:
@@ -309,7 +335,7 @@ class ArenaBaseEnv(ABC, gymnasium.Env):
             if not rclpy.ok():
                 rclpy.init()  # Initialize ROS in worker process (e.g. Parallel daemon subprocess)
             env_node_name = f"{self.env_ns.to_string()}_env".replace("/", "_")
-            self._node = SupervisorNode(node_name=env_node_name)
+            self._node = SupervisorNode(node_name=env_node_name, cli_args=tf_remap_args(env_tf_namespace(self.env_ns.to_string(), _TF_NAMESPACE_TIMEOUT_S)))
             self._owns_node = True
             self._node.set_parameters([rclpy.parameter.Parameter("use_sim_time", rclpy.parameter.Parameter.Type.BOOL, True)])
             self._node.start_spinning()

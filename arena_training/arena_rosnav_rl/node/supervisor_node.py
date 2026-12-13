@@ -1,4 +1,5 @@
 import threading
+from typing import Any
 
 import rclpy
 import rclpy.parameter
@@ -12,8 +13,8 @@ class SupervisorNode(TimeNode):
     # subscribes to relevant topics and manages the training lifecycle.
     # communicates with other nodes to coordinate training tasks (task reset, curriculum management, etc.).
 
-    def __init__(self, node_name: str):
-        super().__init__(node_name)
+    def __init__(self, node_name: str, **kwargs: Any):
+        super().__init__(node_name, **kwargs)
         self.get_logger().info(f"{node_name} has been started.")
         self._shutdown_event = threading.Event()
 

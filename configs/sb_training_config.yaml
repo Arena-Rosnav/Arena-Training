@@ -96,7 +96,7 @@ arena_cfg:
   general:
     # in debug_mode no agent directories will be created and no models will be saved
     # further no wandb logging and fake (simulated) multiprocessing for traceback
-    debug_mode: false  # Enable debugging features (no saving, no wandb, simplified multiprocessing)
+    debug_mode: false  # Enable debugging features (no saving, no wandb, simplified multiprocessing, envs on the global tf)
     goal_radius: 0.5  # Radius within which the goal is considered reached
     max_num_moves_per_eps: 600  # Maximum number of steps per episode before termination
     n_envs: 2  # Number of parallel training environments

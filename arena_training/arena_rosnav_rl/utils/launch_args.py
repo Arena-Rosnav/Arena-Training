@@ -9,6 +9,7 @@ def env_launch_args(general: GeneralCfg, robot: RobotCfg) -> list[list[str]]:
     return [
         [
             "robot.train:=true",
+            *(["env.tf:=global"] if general.debug_mode else []),
             "task.episode.auto_reset:=false",
             robot.launch_arg,
             f"task.episode.spawn.robot_clearance:={general.safety_distance}",
