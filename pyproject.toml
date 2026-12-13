@@ -19,12 +19,9 @@ dependencies = [
     "optuna>=3.0.0,<6.0.0",
     # Scientific Computing
     "scipy>=1.10.0,<2.0.0",
-    # Batched training
-    "warp-lang",
-    "pillow",
-    "pyyaml",
     # Utilities
     "attrs",
+    "pyyaml",
     "pydantic>=2.10.6,<3.0.0",
     "ruamel-yaml>=0.17,<1.0",
     "pygments>=2.18.0,<3.0.0",
@@ -32,6 +29,9 @@ dependencies = [
     "pyinstrument>=5.1.2",
 ]
 dynamic = ["license", "scripts", "entry-points"]
+
+[project.optional-dependencies]
+batched = ["warp-lang", "pillow"]
 
 # Fixed local dependency using [tool.uv.sources]
 [tool.uv.sources]

@@ -11,15 +11,16 @@ from collections.abc import Callable
 import numpy as np
 import pytest
 import torch
-import warp as wp
 import yaml
 
+wp = pytest.importorskip("warp")
 pytest.importorskip("flatsim.batch")
 
 from arena_training.arena_rosnav_rl.trainer.batched_trainer import BatchedSB3Trainer
 from arena_training.arena_rosnav_rl.utils.config import load_training_config
 from arena_training.arena_rosnav_rl.utils.envs import determine_termination
-from arena_training.environments.batched_env import BatchedVecEnv, load_map, stage_episodes
+from arena_training.environments.batched_env import BatchedVecEnv, load_map, stage_episodes, subgoal_lookahead
+from rosnav_rl.cfg.agent import AgentConfig
 from rosnav_rl.observations.utils.pose import Pose2DType
 from rosnav_rl.observations.utils.semantic import get_relative_pos_to_robot, straight_line_subgoal
 from rosnav_rl.observations.utils.static import DONE_REASONS
@@ -55,7 +56,7 @@ def _rosnav_obs(env: BatchedVecEnv, i: int) -> dict:
     sim = env.sim
     pose = sim.pose.numpy()[i].astype(np.float64)
     goal = sim.goal.numpy()[i].astype(np.float64)
-    command = env._command[i].cpu().numpy().astype(np.float64)
+    command = sim.command.numpy()[i].astype(np.float64)
     laser = sim.ranges.numpy().reshape(sim.n_envs, -1)[i].astype(np.float32)
     laser[~np.isfinite(laser)] = sim.robot.lidar.range_max
     robot_pose = np.array(tuple(pose), dtype=Pose2DType)
@@ -77,8 +78,7 @@ def _rosnav_obs(env: BatchedVecEnv, i: int) -> dict:
 
 def _drive(env: BatchedVecEnv, rng: np.random.Generator, forward: float = -1.0) -> None:
     actions = torch.as_tensor(np.column_stack([rng.uniform(forward, 1.0, env.num_envs), rng.uniform(-0.3, 0.3, env.num_envs)]), dtype=torch.float32)
-    env._command = env.commands(actions)
-    env.sim.set_command(wp.from_torch(env._command.contiguous(), dtype=wp.vec3))
+    env.sim.set_command(wp.from_torch(env.commands(actions).contiguous(), dtype=wp.vec3))
     env.sim.step(env._physics_steps)
 
 
@@ -107,6 +107,19 @@ def test_seed_reaches_episode_placement_at_the_next_reset(tmp_path: pathlib.Path
 
     assert np.array_equal(placed(11, "a"), placed(11, "b"))
     assert not np.allclose(placed(11, "c"), placed(12, "d"))
+
+
+def test_the_trainer_seed_places_episodes_over_the_model_seed(tmp_path: pathlib.Path):
+    def model_seed(raw: dict) -> None:
+        raw["agent_config"]["framework"]["algorithm"]["parameters"]["seed"] = 3
+
+    def placed(name: str, edit: Callable[[dict], None] | None = None) -> np.ndarray:
+        (tmp_path / name).mkdir()
+        env = _env(_trainer(tmp_path / name, n_envs=4, edit=edit))
+        env.reset()
+        return np.concatenate([env.sim.pose.numpy()[:, :2], env.sim.goal.numpy()], axis=1)
+
+    assert np.array_equal(placed("plain"), placed("seeded", model_seed))
 
 
 def test_encoder_refuses_a_batch_of_the_wrong_width(tmp_path: pathlib.Path):
@@ -142,6 +155,28 @@ def test_checkpoint_ticks_save_the_model(tmp_path: pathlib.Path):
     assert (tmp_path / "agents" / "batched_test" / "tick_128.zip").is_file()
 
 
+def test_a_fresh_run_starts_its_own_episode_log(tmp_path: pathlib.Path):
+    def keep(raw: dict) -> None:
+        raw["agents_dir"] = str(tmp_path / "agents")
+        raw["arena_cfg"]["general"]["debug_mode"] = False
+        raw["arena_cfg"]["general"]["max_num_moves_per_eps"] = 20
+        raw["agent_config"]["framework"]["algorithm"]["parameters"]["total_timesteps"] = 256
+        raw["arena_cfg"]["monitoring"]["wandb"]["enabled"] = False
+
+    log = tmp_path / "agents" / "batched_test" / "episodes.csv"
+    log.parent.mkdir(parents=True)
+    log.write_text("timesteps,wall_s,length,success,reason,return\n999,1.0,5,0,STEP_LIMIT,0.0\n")
+    trainer = _trainer(tmp_path, n_envs=2, edit=keep)
+    try:
+        trainer.train()
+    finally:
+        trainer.close()
+    rows = log.read_text().splitlines()
+    assert rows[0] == "timesteps,wall_s,length,success,reason,return"
+    assert len(rows) > 1
+    assert not any(row.startswith("999,") for row in rows)
+
+
 def test_stage_without_obstacle_counts_warns(caplog: pytest.LogCaptureFixture):
     logger = logging.getLogger("arena_training.environments.batched_env")
     logger.addHandler(caplog.handler)
@@ -153,6 +188,52 @@ def test_stage_without_obstacle_counts_warns(caplog: pytest.LogCaptureFixture):
     assert episodes.obstacles == (0, 0)
     assert "task.random.static.n" in caplog.text
     assert "task.random.dynamic.n" in caplog.text
+
+
+def test_stage_with_interactive_obstacles_warns(caplog: pytest.LogCaptureFixture):
+    logger = logging.getLogger("arena_training.environments.batched_env")
+    logger.addHandler(caplog.handler)
+    try:
+        with caplog.at_level(logging.WARNING, logger=logger.name):
+            stage_episodes({"task.random.static.n": [1, 2], "task.random.interactive.n": [1, 2], "task.random.dynamic.n": [0, 0]}, start_clearance=1.0)
+    finally:
+        logger.removeHandler(caplog.handler)
+    assert "task.random.interactive.n" in caplog.text
+
+
+def test_subgoal_lookahead_follows_the_observations_config(tmp_path: pathlib.Path):
+    observations = yaml.safe_load((CONFIGS / "observations" / "observations.yaml").read_text())
+    observations["datasources"]["subgoal_pose"]["params"] = {"min_lookahead_dist": 1.0, "max_lookahead_dist": 4.0, "lookahead_time": 3.0}
+    (tmp_path / "observations.yaml").write_text(yaml.safe_dump(observations, sort_keys=False))
+    env = _env(_trainer(tmp_path, n_envs=4, edit=lambda raw: raw["agent_config"].update(observations_config=str(tmp_path / "observations.yaml"))))
+    env.reset()
+    subgoal = env.observe()["subgoal_pose"].cpu().numpy()
+    pose, goal = env.sim.pose.numpy(), env.sim.goal.numpy()
+    for i in range(env.num_envs):
+        assert subgoal[i] == pytest.approx(straight_line_subgoal(tuple(pose[i, :2]), tuple(goal[i]), 0.0, 1.0, 4.0, 3.0), abs=1e-5)
+
+
+def _agent_config(tmp_path: pathlib.Path, edit: Callable[[dict], None]) -> AgentConfig:
+    observations = yaml.safe_load((CONFIGS / "observations" / "observations.yaml").read_text())
+    edit(observations["datasources"])
+    (tmp_path / "observations.yaml").write_text(yaml.safe_dump(observations, sort_keys=False))
+    raw = yaml.safe_load((CONFIGS / "sb_training_config.yaml").read_text())
+    raw["agent_config"]["observations_config"] = str(tmp_path / "observations.yaml")
+    (tmp_path / "config.yaml").write_text(yaml.safe_dump(json.loads(json.dumps(raw)), sort_keys=False))
+    return load_training_config(str(tmp_path / "config.yaml")).agent_config
+
+
+def test_subgoal_from_another_generator_is_refused(tmp_path: pathlib.Path):
+    agent_config = _agent_config(tmp_path, lambda sources: sources.update(subgoal_pose={"type": "SubgoalLocationInRobotFrameGenerator"}))
+    with pytest.raises(ValueError, match="StraightLineSubgoalGenerator"):
+        subgoal_lookahead(agent_config)
+
+
+def test_config_without_a_subgoal_source_keeps_the_generator_defaults(tmp_path: pathlib.Path):
+    (tmp_path / "bundled").mkdir()
+    (tmp_path / "without").mkdir()
+    bundled = _agent_config(tmp_path / "bundled", lambda sources: None).model_copy(update={"observations_config": None})
+    assert subgoal_lookahead(_agent_config(tmp_path / "without", lambda sources: sources.pop("subgoal_pose"))) == subgoal_lookahead(bundled)
 
 
 def test_encoded_observations_match_the_rosnav_space_manager(tmp_path: pathlib.Path):
@@ -191,11 +272,9 @@ def test_rewards_and_episode_ends_match_the_rosnav_reward_function(tmp_path: pat
                 assert bool(success[i]) == bool(info["is_success"])
                 ends[info["done_reason"]] += 1
         if done.any():
-            env.sim.reset(wp.from_torch(done.to(torch.int32)))
-            env._command[done] = 0.0
-            env._tracking &= ~done
-            for i in np.flatnonzero(done.numpy()):
-                functions[i].reset()
+            env.reset()
+            for function in functions:
+                function.reset()
     assert ends[DONE_REASONS.COLLISION] > 0
 
 
@@ -214,6 +293,22 @@ def test_step_limit_ends_an_episode_and_resets_it(tmp_path: pathlib.Path):
     assert all("terminal_observation" in info for info in infos)
     assert (env.sim.episode.numpy() == 2).all()
     assert (env._steps.numpy() == 0).all()
+
+
+def test_terminal_observation_keeps_the_last_state_of_the_finished_episode(tmp_path: pathlib.Path):
+    trainer = _trainer(tmp_path, n_envs=4, stage=0, max_steps=2)
+    env = _env(trainer)
+    env.reset()
+    zero = np.zeros((env.num_envs, 2), np.float32)
+    env.step_async(zero)
+    last, *_ = env.step_wait()
+    env.step_async(zero)
+    obs, _, done, infos = env.step_wait()
+    assert done.all()
+    for i, info in enumerate(infos):
+        terminal = info["terminal_observation"]
+        assert all(terminal[name] == pytest.approx(last[name][i], abs=1e-4) for name in last)
+        assert not all(np.allclose(terminal[name], obs[name][i]) for name in obs)
 
 
 def test_collision_in_the_first_steps_is_forgiven_and_later_ends_the_episode(tmp_path: pathlib.Path):

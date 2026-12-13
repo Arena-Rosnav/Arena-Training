@@ -48,6 +48,7 @@ from trajectory_msgs.msg import JointTrajectory
 
 from arena_training.arena_rosnav_rl.cfg.arena_cfg.robot import RobotCfg
 from arena_training.arena_rosnav_rl.node import SupervisorNode
+from arena_training.arena_rosnav_rl.utils.constants import GRACE_STEPS
 from arena_training.arena_rosnav_rl.utils.envs import (
     determine_termination,
     get_gripper_command,
@@ -60,7 +61,6 @@ from arena_training.arena_rosnav_rl.utils.envs import (
 from arena_training.arena_rosnav_rl.utils.frames import RobotFrames
 from arena_training.arena_rosnav_rl.utils.type_alias.observation import InformationDict
 
-_GRACE_STEPS = 3
 _LOCKSTEP = "/arena/sim_lifecycle/lockstep"
 _GATE_WARMUP_STEPS = 20
 _RESET_PUBLISH_WAIT_S = 1.0
@@ -162,9 +162,9 @@ def goal_tolerance(record: EpisodeRecord, robot: str) -> float | None:
 
 
 def suppress_grace_collision(steps: int, reward: float, done: bool, info: InformationDict, reward_function: RewardFunction) -> tuple[float, bool]:
-    """Undoes a collision in the first `_GRACE_STEPS` steps of an episode: no termination, no latch, no penalty."""
+    """Undoes a collision in the first `GRACE_STEPS` steps of an episode: no termination, no latch, no penalty."""
     reason = info.get("done_reason")
-    if steps > _GRACE_STEPS or not done or not (reason == DONE_REASONS.COLLISION or str(reason) == str(DONE_REASONS.COLLISION)):
+    if steps > GRACE_STEPS or not done or not (reason == DONE_REASONS.COLLISION or str(reason) == str(DONE_REASONS.COLLISION)):
         return reward, done
     info.clear()
     for unit in reward_function.reward_units:

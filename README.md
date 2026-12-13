@@ -111,7 +111,9 @@ Training metrics are logged to **Weights & Biases** automatically. Trained agent
 
 `train_batched.py` trains on flatsim's batched core (`flatsim.batch.BatchSim`):
 thousands of envs step and scan in one Warp launch, with no simulator, runtime
-or ROS in the loop. `arena train` does not reach it, run the script directly:
+or ROS in the loop. It needs the flatsim feature (`arena feature flatsim
+install`) and the `batched` extra of arena_training (`warp-lang`, `pillow`).
+`arena train` does not reach it, run the script directly:
 
 ```bash
 ros2 run arena_training train_batched.py --config sb_training_config.yaml --world map_empty --device cuda:0 --seed 0
@@ -137,8 +139,12 @@ It writes the same agent directory as `train_agent.py` (`training_config.yaml`,
   others raise.
 - `action_chunk` 1 only.
 - Only `task.staged.starting_stage` of the curriculum runs, static obstacles as
-  discs and dynamic ones as pedestrians. `stage_ticks` raises, and
-  `periodic_evaluation` is skipped with a warning.
+  discs and dynamic ones as pedestrians. Interactive obstacles are dropped with
+  a warning and the `task.random.*.models` lists are not read. `stage_ticks`
+  raises, and `periodic_evaluation` is skipped with a warning.
+- `task.modes`, `general.env_seed` (`--seed` seeds the envs),
+  `general.env_launch_args`, `general.lockstep` and `general.lanes` are not
+  read.
 
 ### Available training configs (`arena_training/configs/`)
 

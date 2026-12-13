@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import logging
 import math
 import pathlib
@@ -13,20 +14,24 @@ import torch
 import warp as wp
 import yaml
 from PIL import Image
+from rosnav_rl.observations.data_sources.generators import StraightLineSubgoalGenerator
 from rosnav_rl.observations.utils.static import DONE_REASONS
 from rosnav_rl.reward.reward_units.reward_units import RewardApproachGoal, RewardCollision, RewardFactoredSafeDistance, RewardGoalReached, RewardSafeDistance
+from rosnav_rl.utils.agent_paths import resolve_observations_config_path
+from rosnav_rl.utils.yaml_io import load_yaml
 from stable_baselines3.common.vec_env.base_vec_env import VecEnv, VecEnvIndices, VecEnvObs, VecEnvStepReturn
 
+from arena_training.arena_rosnav_rl.utils.constants import GRACE_STEPS
 from flatsim.batch import BatchSim, Episodes, GridMap, Lidar, Robot
 from flatsim.drive import DEFAULT_TIMEOUT, Axis, DriveModel
 
 if TYPE_CHECKING:
     from arena_robots.caps import MobileSpec
+    from rosnav_rl.cfg.agent import AgentConfig
     from rosnav_rl.cfg.parameters import AgentParameters
     from rosnav_rl.rl_agent import RL_Agent
     from rosnav_rl.spaces.observation_space.spaces.base_observation_space import BaseObservationSpace
 
-GRACE_STEPS = 3
 SUPPORTED_SPACES = ('ReducedLaserScanSpace', 'DistAngleToSubgoalSpace', 'DistAngleToGoalSpace', 'LastActionSpace')
 SUPPORTED_UNITS = (RewardGoalReached, RewardSafeDistance, RewardFactoredSafeDistance, RewardApproachGoal, RewardCollision)
 
@@ -111,6 +116,8 @@ def stage_episodes(stage: dict[str, Any], start_clearance: float) -> tuple[Episo
     for key in ('task.random.static.n', 'task.random.dynamic.n'):
         if key not in stage:
             logger.warning('curriculum stage has no %s, the batched core places none', key)
+    if max(stage.get('task.random.interactive.n', (0, 0))) > 0:
+        logger.warning('the batched core places no interactive obstacles, task.random.interactive.n is ignored')
     static = tuple(stage.get('task.random.static.n', (0, 0)))
     dynamic = tuple(stage.get('task.random.dynamic.n', (0, 0)))
     tolerance = stage.get('task.episode.goto_pose.tolerance.radius')
@@ -120,6 +127,18 @@ def stage_episodes(stage: dict[str, Any], start_clearance: float) -> tuple[Episo
         peds=(int(dynamic[0]), int(dynamic[1])),
     )
     return episodes, None if tolerance is None else float(tolerance)
+
+
+def subgoal_lookahead(agent_config: AgentConfig) -> tuple[float, float, float]:
+    """Minimum, maximum and time of the subgoal lookahead in the agent's observations config, the generator defaults where unset."""
+    path = resolve_observations_config_path(agent_config)
+    source = load_yaml(path)['datasources'].get('subgoal_pose', {'type': StraightLineSubgoalGenerator.__name__})
+    if source['type'] != StraightLineSubgoalGenerator.__name__:
+        raise ValueError(f'batched env computes subgoal_pose as {StraightLineSubgoalGenerator.__name__}, {path} asks for {source["type"]}')
+    given = source.get('params', {})
+    defaults = inspect.signature(StraightLineSubgoalGenerator).parameters
+    lo, hi, horizon = (float(given.get(key, defaults[key].default)) for key in ('min_lookahead_dist', 'max_lookahead_dist', 'lookahead_time'))
+    return lo, hi, horizon
 
 
 class _Encoder:
@@ -176,7 +195,6 @@ class BatchedVecEnv(VecEnv):
         self._holonomic = manager.action_space_manager.spec.is_holonomic
         self._units = self._reward_units(agent)
         n = sim.n_envs
-        self._command = torch.zeros((n, 3), dtype=torch.float32, device=self._device)
         self._steps = torch.zeros(n, dtype=torch.int64, device=self._device)
         self._return = torch.zeros(n, dtype=torch.float64, device=self._device)
         self._last_distance = torch.zeros(n, dtype=torch.float32, device=self._device)
@@ -222,7 +240,8 @@ class BatchedVecEnv(VecEnv):
         lo, hi, horizon = self._lookahead
         to_goal = goal - pose[:, :2]
         distance = torch.linalg.norm(to_goal, dim=1)
-        reach = (torch.hypot(self._command[:, 0], self._command[:, 1]) * horizon).clamp(lo, hi)
+        command = self._view(self._sim.command, n, 3)
+        reach = (torch.hypot(command[:, 0], command[:, 1]) * horizon).clamp(lo, hi)
         near = (distance <= reach) | (distance < 1e-6)
         subgoal = torch.where(near[:, None], goal, pose[:, :2] + to_goal * (reach / distance.clamp_min(1e-12))[:, None])
         cos, sin = torch.cos(pose[:, 2]), torch.sin(pose[:, 2])
@@ -242,7 +261,7 @@ class BatchedVecEnv(VecEnv):
             'subgoal_in_robot_frame': sub_rel,
             'dist_angle_to_goal': torch.stack([torch.linalg.norm(goal_rel, dim=1), torch.atan2(goal_rel[:, 1], goal_rel[:, 0])], dim=1),
             'dist_angle_to_subgoal': torch.stack([torch.linalg.norm(sub_rel, dim=1), torch.atan2(sub_rel[:, 1], sub_rel[:, 0])], dim=1),
-            'last_action': self._command.clone(),
+            'last_action': command.clone(),
             'laser_safety_violation': laser.min(dim=1).values <= self._params.safety_distance,
         }
 
@@ -315,7 +334,6 @@ class BatchedVecEnv(VecEnv):
             self._sim.seed(self._seeds[0])
             self._reset_seeds()
         self._sim.reset()
-        self._command.zero_()
         self._steps.zero_()
         self._return.zero_()
         self._tracking.zero_()
@@ -326,8 +344,7 @@ class BatchedVecEnv(VecEnv):
 
     def step_wait(self) -> VecEnvStepReturn:
         assert self._actions is not None
-        self._command = self.commands(self._actions)
-        self._sim.set_command(wp.from_torch(self._command.contiguous(), dtype=wp.vec3))
+        self._sim.set_command(wp.from_torch(self.commands(self._actions).contiguous(), dtype=wp.vec3))
         self._sim.step(self._physics_steps)
         obs = self.observe()
         reward, done, success, terms = self.reward(obs)
@@ -360,10 +377,9 @@ class BatchedVecEnv(VecEnv):
                     'is_success': int(success_np[i]),
                     'episode_length': int(steps_np[i]),
                     'episode': {'r': float(return_np[i]), 'l': int(steps_np[i])},
-                    'terminal_observation': {name: value[i] for name, value in obs_np.items()},
+                    'terminal_observation': {name: value[i].copy() for name, value in obs_np.items()},
                 }
             self._sim.reset(wp.from_torch(done.to(torch.int32)))
-            self._command = torch.where(done[:, None], 0.0, self._command)
             self._steps = torch.where(done, 0, self._steps)
             self._return = torch.where(done, 0.0, self._return)
             self._tracking &= ~done

@@ -8,8 +8,9 @@ from typing import Any
 
 from rosnav_rl.utils.stable_baselines3.tick_callbacks import TickCheckpointCallback
 from stable_baselines3.common.callbacks import BaseCallback
+from stable_baselines3.common.vec_env import VecEnv
 
-from ...environments.batched_env import BatchedVecEnv, batch_robot, stage_episodes, world_map
+from ...environments.batched_env import BatchedVecEnv, batch_robot, stage_episodes, subgoal_lookahead, world_map
 from ..cfg import TrainingCfg
 from ..utils import paths as Paths
 from ..utils.hooks import HookManager
@@ -19,11 +20,12 @@ logger = logging.getLogger(__name__)
 
 
 class EpisodeLog(BaseCallback):
-    """Writes every finished episode (steps, outcome, return) and the wall time to a CSV."""
+    """Writes every finished episode (steps, outcome, return) and the wall time to a CSV, appending only when `append`."""
 
-    def __init__(self, path: Path | None) -> None:
+    def __init__(self, path: Path | None, append: bool) -> None:
         super().__init__()
         self._path = path
+        self._append = append
         self._rows: list[list[Any]] = []
         self._t0 = time.monotonic()
 
@@ -37,13 +39,17 @@ class EpisodeLog(BaseCallback):
     def _on_rollout_end(self) -> None:
         if self._path is None or not self._rows:
             return
-        fresh = not self._path.exists()
-        with self._path.open('a', newline='') as f:
+        fresh = not (self._append and self._path.exists())
+        with self._path.open('a' if self._append else 'w', newline='') as f:
             writer = csv.writer(f)
             if fresh:
                 writer.writerow(['timesteps', 'wall_s', 'length', 'success', 'reason', 'return'])
             writer.writerows(self._rows)
         self._rows.clear()
+        self._append = True
+
+    def _on_training_end(self) -> None:
+        self._on_rollout_end()
 
 
 class BatchedSB3Trainer(StableBaselines3Trainer):
@@ -77,16 +83,20 @@ class BatchedSB3Trainer(StableBaselines3Trainer):
         stage = staged.curriculum_definition[staged.starting_stage].model_dump(by_alias=True)
         episodes, tolerance = stage_episodes(stage, start_clearance=general.safety_distance)
         robot = batch_robot(cfg.robot.robot_description)
-        sim = BatchSim([world_map(self._world)], robot, general.n_envs, dt=self._physics_dt, episodes=episodes, device=self._device, seed=self._seed)
-        env = BatchedVecEnv(sim, self.agent, self.agent_parameters, max_steps=general.max_num_moves_per_eps, physics_steps=max(1, round(1.0 / (general.control_hz * self._physics_dt))), goal_radius=tolerance)
+        sim = BatchSim([world_map(self._world)], robot, general.n_envs, dt=self._physics_dt, episodes=episodes, device=self._device, seed=self._seed, contacts=False)
+        env = BatchedVecEnv(sim, self.agent, self.agent_parameters, max_steps=general.max_num_moves_per_eps, physics_steps=max(1, round(1.0 / (general.control_hz * self._physics_dt))), goal_radius=tolerance, lookahead=subgoal_lookahead(self.config.agent_config))
         env = self._sb3_model().setup_environment(env)
         self.environment = SB3Environment(train_env=env, eval_env=env)
+
+    def _complete_model_initialization(self, train_env: VecEnv) -> None:
+        super()._complete_model_initialization(train_env)
+        train_env.seed(self._seed)
 
     def _setup_callbacks(self, environment: SB3Environment) -> None:
         callbacks = self._arena_sb3_cfg().callbacks
         if callbacks.periodic_evaluation is not None:
             logger.warning('batched training skips callbacks.periodic_evaluation, episodes.csv logs the training episodes instead')
-        self.eval_cb = EpisodeLog(None if self.is_debug_mode else self.paths[Paths.Agent].path / 'episodes.csv')
+        self.eval_cb = EpisodeLog(None if self.is_debug_mode else self.paths[Paths.Agent].path / 'episodes.csv', append=self.is_resume)
         self.tick_callbacks = []
         if callbacks.checkpoint_ticks and not self.is_debug_mode:
             self.tick_callbacks.append(TickCheckpointCallback(self.paths[Paths.Agent].path, callbacks.checkpoint_ticks, ticks_per_step=1))
