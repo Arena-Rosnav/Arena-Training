@@ -63,6 +63,7 @@ from arena_training.arena_rosnav_rl.utils.type_alias.observation import Informat
 _GRACE_STEPS = 3
 _LOCKSTEP = "/arena/sim_lifecycle/lockstep"
 _GATE_WARMUP_STEPS = 20
+_RESET_PUBLISH_WAIT_S = 1.0
 _TF_NAMESPACE_TIMEOUT_S = 30.0
 _GATE_MIN_STAMPS = 5
 _GATE_PERIOD_MARGIN = 1.5
@@ -788,12 +789,14 @@ class ArenaBaseEnv(ABC, gymnasium.Env):
             self._steps_curr_episode = 0
             self._episode_reward_terms = {}
             self.__is_first_step = True
+            since: dict[str, int] | None = None
 
             if not self._first_reset_done:
                 # Managed mode: task_generator does not auto-spawn episode 1
                 # on activate (auto_reset=false), drive the first reset here.
                 self._first_reset_done = True
                 self._before_task_reset()
+                since = self.observation_collector.update_counts()
                 self.reset_task()
                 self._wait_for_new_episode(prev_id=0)
                 self._after_task_reset()
@@ -815,6 +818,7 @@ class ArenaBaseEnv(ABC, gymnasium.Env):
 
                 self.pause(False)
                 self._before_task_reset()
+                since = self.observation_collector.update_counts()
                 self.reset_task()
                 self._wait_for_new_episode(prev_id)
                 self._after_task_reset()
@@ -824,7 +828,7 @@ class ArenaBaseEnv(ABC, gymnasium.Env):
             self._reward_function.reset()
             self._model_space_manager.reset_spaces()
 
-            if self._latest_episode is not None and not self.observation_collector.wait_for_stamp(rclpy.time.Time.from_msg(self._latest_episode.start_time), self._timeout_param("service_wait_timeout")):
+            if self._latest_episode is not None and not self._wait_for_episode_sensors(rclpy.time.Time.from_msg(self._latest_episode.start_time), since):
                 self.node.get_logger().warn(f"[{self.env_ns.to_string()}] no sensor message from episode {self._latest_episode.episode_id} yet, the first observation may predate the reset")
 
             # Get the initial observation after reset.
@@ -838,6 +842,16 @@ class ArenaBaseEnv(ABC, gymnasium.Env):
 
         info = {}
         return self._encode_observation(obs_dict), info
+
+    def _wait_for_episode_sensors(self, start: rclpy.time.Time, since: dict[str, int] | None) -> bool:
+        """Waits for every fresh-data sensor to deliver a message received after `since` and stamped at or after `start`, stepping a held lockstep sim once if none arrives."""
+        timeout = self._timeout_param("service_wait_timeout")
+        if not self._lockstep:
+            return self.observation_collector.wait_for_stamp(start, timeout, since)
+        if self.observation_collector.wait_for_stamp(start, _RESET_PUBLISH_WAIT_S, since):
+            return True
+        self.step_sim()
+        return self.observation_collector.wait_for_stamp(start, timeout, since)
 
     def _open_grippers(self) -> None:
         """Waits for every gripper action server and sends it the open position."""
