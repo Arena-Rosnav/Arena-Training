@@ -121,6 +121,8 @@ class DreamerV3Trainer(ArenaTrainer[DreamerV3Environment]):
             -> SelectAction -> UUID -> ResetWoInfo -> ChannelFirsttoLast
         """
         general_cfg = self.config.arena_cfg.general
+        if general_cfg.lanes:
+            raise ValueError("lanes run on the SB3 vec env only, the DreamerV3 workers stay on the trainer's ROS domain")
         self._configure_verbose(general_cfg.verbose)
 
         logger.info(

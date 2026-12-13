@@ -21,7 +21,7 @@ class SupervisorNode(TimeNode):
         # SingleThreadedExecutor: no pool threads, no GIL competition from
         # background executor threads.  spin_once() releases the GIL during
         # rcl_wait so the worker's main thread can run Python code concurrently.
-        self._executor = SingleThreadedExecutor()
+        self._executor = SingleThreadedExecutor(context=self.context)
         self._executor.add_node(self)
         self._spin_thread = threading.Thread(target=self._spin_loop)
 
@@ -64,9 +64,7 @@ class SupervisorNode(TimeNode):
                     )
                 # If the rclpy context died, exit cleanly instead of spinning hot.
                 try:
-                    import rclpy as _rclpy
-
-                    if not _rclpy.ok():
+                    if not self.context.ok():
                         break
                 except Exception:
                     break

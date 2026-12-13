@@ -13,9 +13,10 @@ from rosnav_rl.utils.type_aliases import SupportedRLFrameworks
 
 import arena_training.arena_rosnav_rl.cfg as arena_cfg
 
-from ..node import SupervisorNode
+from ..node import LaneSupervisorNode, SupervisorNode
 from ..utils import paths as Paths
 from ..utils.hooks import HookManager, TrainingHookStages, bind_hooks
+from ..utils.launch_args import lane_domains
 from ..utils.paths import PathDictionary
 from ..utils.training import (
     print_base_model,
@@ -148,7 +149,8 @@ class ArenaTrainer[EnvironmentType: ClosableEnvironment](ABC):
             raise TypeError(f"Invalid configuration type: {type(config.arena_cfg)} for {self._framework}. Expected one of: {self._config_type}")
 
     def _setup_supervisor_node(self):
-        self._supervisor_node = SupervisorNode(node_name="Arena_Trainer")
+        domains = lane_domains(self.config.arena_cfg.general)
+        self._supervisor_node = LaneSupervisorNode(node_name="Arena_Trainer", lanes=dict(zip(self.env_nodes, domains, strict=True))) if domains else SupervisorNode(node_name="Arena_Trainer")
         self._supervisor_node.start_spinning()
 
     @bind_hooks(
