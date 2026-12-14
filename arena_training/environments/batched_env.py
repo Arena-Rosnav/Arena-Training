@@ -13,10 +13,12 @@ import numpy as np
 import torch
 import warp as wp
 import yaml
+from gymnasium import spaces
 from PIL import Image
 from rosnav_rl.observations.data_sources.generators import StraightLineSubgoalGenerator
 from rosnav_rl.observations.utils.static import DONE_REASONS
 from rosnav_rl.reward.reward_units.reward_units import RewardApproachGoal, RewardCollision, RewardFactoredSafeDistance, RewardGoalReached, RewardSafeDistance
+from rosnav_rl.spaces.observation_space.spaces.perception.laser.basic_laser_spaces import ReducedLaserScanSpace
 from rosnav_rl.utils.agent_paths import resolve_observations_config_path
 from rosnav_rl.utils.yaml_io import load_yaml
 from stable_baselines3.common.vec_env.base_vec_env import VecEnv, VecEnvIndices, VecEnvObs, VecEnvStepReturn
@@ -47,7 +49,7 @@ def load_map(path: pathlib.Path, zones: Sequence[Sequence[Sequence[float]]] = ()
     origin = (float(meta['origin'][0]), float(meta['origin'][1]))
     spawn = p < meta['free_thresh']
     if zones:
-        rows, cols = np.indices(p.shape)
+        rows, cols = np.meshgrid(np.arange(p.shape[0]), np.arange(p.shape[1]), indexing='ij')
         x = origin[0] + (cols + 0.5) * resolution
         y = origin[1] + (rows + 0.5) * resolution
         inside = np.zeros(p.shape, bool)
@@ -107,6 +109,8 @@ def batch_robot(mobile: MobileSpec) -> Robot:
     laser = mobile.laser
     if laser is None:
         raise ValueError(f'{mobile.path}: caps.yaml mobile needs a laser for the batched lidar')
+    if mobile.radius is None:
+        raise ValueError(f'{mobile.path}: caps.yaml mobile needs a radius or a footprint for the batched body')
     footprint = tuple((float(x), float(y)) for x, y in mobile.footprint) if mobile.footprint else None
     return Robot(radius=mobile.radius, drive=drive, lidar=Lidar(beams=laser.num_beams, angle_min=laser.angle.min, angle_increment=laser.angle.increment, range_max=laser.range), footprint=footprint)
 
@@ -149,6 +153,8 @@ class _Encoder:
         if self.name not in SUPPORTED_SPACES:
             raise ValueError(f'batched env has no encoder for {self.name}, supported: {", ".join(SUPPORTED_SPACES)}')
         box = space.get_gym_space()
+        if not isinstance(box, spaces.Box):
+            raise ValueError(f'batched env encodes Box spaces only, {self.name} is {type(box).__name__}')
         self.dim = int(box.shape[0])
         self.low = torch.as_tensor(box.low, dtype=torch.float32, device=device)
         self.high = torch.as_tensor(box.high, dtype=torch.float32, device=device)
@@ -156,8 +162,8 @@ class _Encoder:
         if normalized and normalizer not in ('max_abs', 'min_max'):
             raise ValueError(f'batched env supports the max_abs and min_max normalizers, got {normalizer}')
         self.normalizer = normalizer if normalized else 'identity'
-        self.indices = torch.as_tensor(space.get_indices(), device=device) if self.name == 'ReducedLaserScanSpace' else None
-        self.max_range = float(space._max_range) if self.name == 'ReducedLaserScanSpace' else 0.0
+        self.indices = torch.as_tensor(space.get_indices(), device=device) if isinstance(space, ReducedLaserScanSpace) else None
+        self.max_range = float(space._max_range) if isinstance(space, ReducedLaserScanSpace) else 0.0
 
     def __call__(self, values: torch.Tensor) -> torch.Tensor:
         if values.shape[1] != self.dim:
@@ -189,6 +195,8 @@ class BatchedVecEnv(VecEnv):
         super().__init__(sim.n_envs, manager.observation_space, manager.policy_action_space)
         self._encoders = [_Encoder(space, self._device, params.normalizer) for space in manager.observation_space_list]
         command_space = manager.action_space_manager.action_space
+        if not isinstance(command_space, spaces.Box):
+            raise ValueError(f'batched env drives Box action spaces only, got {type(command_space).__name__}')
         self._normalized = manager._normalized
         self._command_low = torch.as_tensor(command_space.low, dtype=torch.float32, device=self._device)
         self._command_high = torch.as_tensor(command_space.high, dtype=torch.float32, device=self._device)
@@ -392,13 +400,15 @@ class BatchedVecEnv(VecEnv):
         return None
 
     def get_attr(self, attr_name: str, indices: VecEnvIndices = None) -> list[Any]:
-        return [getattr(self, attr_name)] * len(self._get_indices(indices))
+        value = getattr(self, attr_name)
+        return [value for _ in self._get_indices(indices)]
 
     def set_attr(self, attr_name: str, value: object, indices: VecEnvIndices = None) -> None:
         setattr(self, attr_name, value)
 
     def env_method(self, method_name: str, *method_args: Any, indices: VecEnvIndices = None, **method_kwargs: Any) -> list[Any]:
-        return [getattr(self, method_name)(*method_args, **method_kwargs)] * len(self._get_indices(indices))
+        result = getattr(self, method_name)(*method_args, **method_kwargs)
+        return [result for _ in self._get_indices(indices)]
 
     def env_is_wrapped(self, wrapper_class: type, indices: VecEnvIndices = None) -> list[bool]:
-        return [False] * len(self._get_indices(indices))
+        return [False for _ in self._get_indices(indices)]

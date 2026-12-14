@@ -82,7 +82,9 @@ class BatchedSB3Trainer(StableBaselines3Trainer):
             raise ValueError('batched training runs only the starting stage, remove task.staged.stage_ticks or train with arena train')
         stage = staged.curriculum_definition[staged.starting_stage].model_dump(by_alias=True)
         episodes, tolerance = stage_episodes(stage, start_clearance=general.safety_distance)
-        robot = batch_robot(cfg.robot.robot_description)
+        mobile = cfg.robot.robot_description
+        assert mobile is not None
+        robot = batch_robot(mobile)
         sim = BatchSim([world_map(self._world)], robot, general.n_envs, dt=self._physics_dt, episodes=episodes, device=self._device, seed=self._seed, contacts=False)
         env = BatchedVecEnv(sim, self.agent, self.agent_parameters, max_steps=general.max_num_moves_per_eps, physics_steps=max(1, round(1.0 / (general.control_hz * self._physics_dt))), goal_radius=tolerance, lookahead=subgoal_lookahead(self.config.agent_config))
         env = self._sb3_model().setup_environment(env)
