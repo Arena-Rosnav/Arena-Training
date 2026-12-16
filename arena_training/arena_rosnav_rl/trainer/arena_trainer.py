@@ -70,6 +70,74 @@ def mobile_action_space(robot: MobileSpec, configured: ActionSpaceSpec | None) -
     )
 
 
+def populate_agent_spec(config: arena_cfg.TrainingCfg) -> None:
+    """Derive action_space and parameters from the robot description.
+
+    The robot description (loaded from ``arena_robots``) is the
+    single source of truth for kinematics and sensor geometry.
+    :class:`~rosnav_rl.cfg.parameters.AgentParameters` is built
+    directly from the robot description and arena config.
+    """
+    from rosnav_rl.cfg.action_spaces import CompositeActionSpace, GripperActionSpace, ManipulatorActionSpace
+    from rosnav_rl.spaces.observation_space.observation_space_factory import SpaceFactory
+
+    robot_cfg = config.arena_cfg.robot
+    caps = robot_cfg.effective_caps
+    robot_desc = robot_cfg.robot_description
+    assert caps is not None
+    assert robot_desc is not None
+    general = config.arena_cfg.general
+    action_space = mobile_action_space(robot_desc, config.agent_config.action_space)
+    linear, lateral, angular = command_ranges(action_space)
+
+    # Carry over the discretization config from the agent_config YAML, then
+    # resolve it immediately using the robot's built-in discrete action list.
+    discretization_cfg = config.agent_config.discretization
+    if discretization_cfg is not None and action_space.discrete_actions is None:
+        action_space = action_space.model_copy(update={"discretization": discretization_cfg})
+        action_space = action_space.resolve_discretization(robot_discrete_actions=robot_desc.actions.discrete if robot_desc.actions is not None else None)
+
+    arm_spaces = [ManipulatorActionSpace.from_config(arm_spec) for arm_spec in (caps.arm or {}).values()]
+    if arm_spaces:
+        action_space = CompositeActionSpace(action_spaces=[action_space, *arm_spaces])
+
+    gripper_spaces = [GripperActionSpace.from_config(gripper_spec) for gripper_spec in (caps.gripper or {}).values()]
+    if gripper_spaces:
+        action_space = CompositeActionSpace(action_spaces=[action_space, *gripper_spaces])
+
+    laser = robot_desc.laser
+    if laser is None:
+        raise ValueError(f"{robot_desc.path}: caps.yaml mobile needs a laser to size the policy's scan observation")
+
+    # --- unified parameters from robot description + arena config ---
+    # Start from whatever the user set in the YAML (preserves normalize,
+    # normalizer, and any other overrides), then stamp in the
+    # values that must always come from the robot desc and the action space.
+    parameters = config.agent_config.parameters.model_copy(
+        update=dict(
+            laser_num_beams=laser.num_beams,
+            laser_angle_min=laser.angle.min,
+            laser_angle_increment=laser.angle.increment,
+            laser_max_range=laser.range,
+            min_linear_vel=linear[0],
+            max_linear_vel=linear[1],
+            min_angular_vel=angular[0],
+            max_angular_vel=angular[1],
+            min_translational_vel=lateral[0],
+            max_translational_vel=lateral[1],
+            robot_radius=robot_desc.radius,
+            safety_distance=general.safety_distance,
+            goal_radius=general.goal_radius,
+            max_steps=general.max_num_moves_per_eps,
+        )
+    )
+
+    update: dict[str, object] = {"robot": robot_cfg.robot_model, "action_space": action_space, "parameters": parameters}
+    if not config.resume:
+        update["observation_encodings"] = SpaceFactory.current_encodings()
+    config.agent_config = config.agent_config.model_copy(update=update)
+
+
 @dataclass
 class TrainingArguments:
     """Arguments for training."""
@@ -269,71 +337,7 @@ class ArenaTrainer[EnvironmentType: ClosableEnvironment](ABC):
         self.agent_parameters = self.config.agent_config.parameters
 
     def _populate_agent_spec(self) -> None:
-        """Derive action_space and parameters from the robot description.
-
-        The robot description (loaded from ``arena_robots``) is the
-        single source of truth for kinematics and sensor geometry.
-        :class:`~rosnav_rl.cfg.parameters.AgentParameters` is built
-        directly from the robot description and arena config.
-        """
-        from rosnav_rl.cfg.action_spaces import CompositeActionSpace, GripperActionSpace, ManipulatorActionSpace
-        from rosnav_rl.spaces.observation_space.observation_space_factory import SpaceFactory
-
-        robot_cfg = self.config.arena_cfg.robot
-        caps = robot_cfg.effective_caps
-        robot_desc = robot_cfg.robot_description
-        assert caps is not None
-        assert robot_desc is not None
-        general = self.config.arena_cfg.general
-        action_space = mobile_action_space(robot_desc, self.config.agent_config.action_space)
-        linear, lateral, angular = command_ranges(action_space)
-
-        # Carry over the discretization config from the agent_config YAML, then
-        # resolve it immediately using the robot's built-in discrete action list.
-        discretization_cfg = self.config.agent_config.discretization
-        if discretization_cfg is not None and action_space.discrete_actions is None:
-            action_space = action_space.model_copy(update={"discretization": discretization_cfg})
-            action_space = action_space.resolve_discretization(robot_discrete_actions=robot_desc.actions.discrete if robot_desc.actions is not None else None)
-
-        arm_spaces = [ManipulatorActionSpace.from_config(arm_spec) for arm_spec in (caps.arm or {}).values()]
-        if arm_spaces:
-            action_space = CompositeActionSpace(action_spaces=[action_space, *arm_spaces])
-
-        gripper_spaces = [GripperActionSpace.from_config(gripper_spec) for gripper_spec in (caps.gripper or {}).values()]
-        if gripper_spaces:
-            action_space = CompositeActionSpace(action_spaces=[action_space, *gripper_spaces])
-
-        laser = robot_desc.laser
-        if laser is None:
-            raise ValueError(f"{robot_desc.path}: caps.yaml mobile needs a laser to size the policy's scan observation")
-
-        # --- unified parameters from robot description + arena config ---
-        # Start from whatever the user set in the YAML (preserves normalize,
-        # normalizer, and any other overrides), then stamp in the
-        # values that must always come from the robot desc and the action space.
-        parameters = self.config.agent_config.parameters.model_copy(
-            update=dict(
-                laser_num_beams=laser.num_beams,
-                laser_angle_min=laser.angle.min,
-                laser_angle_increment=laser.angle.increment,
-                laser_max_range=laser.range,
-                min_linear_vel=linear[0],
-                max_linear_vel=linear[1],
-                min_angular_vel=angular[0],
-                max_angular_vel=angular[1],
-                min_translational_vel=lateral[0],
-                max_translational_vel=lateral[1],
-                robot_radius=robot_desc.radius,
-                safety_distance=general.safety_distance,
-                goal_radius=general.goal_radius,
-                max_steps=general.max_num_moves_per_eps,
-            )
-        )
-
-        update: dict[str, object] = {"robot": robot_cfg.robot_model, "action_space": action_space, "parameters": parameters}
-        if not self.config.resume:
-            update["observation_encodings"] = SpaceFactory.current_encodings()
-        self.config.agent_config = self.config.agent_config.model_copy(update=update)
+        populate_agent_spec(self.config)
 
     @abstractmethod
     def _setup_agent(self, *args: object, **kwargs: object) -> None:
