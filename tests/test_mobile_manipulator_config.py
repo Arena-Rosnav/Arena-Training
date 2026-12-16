@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import pathlib
-import types
 
 import pytest
 import rclpy
@@ -16,7 +15,7 @@ from rosnav_rl.observations.data_sources.generators import ObjectPoseTFGenerator
 from rosnav_rl.observations.factory.factory import ObservationFactory, set_object_pose_frames, set_robot_pose_frames
 from rosnav_rl.reward import RewardUnitFactory
 
-from arena_training.arena_rosnav_rl.trainer.arena_trainer import ArenaTrainer
+from arena_training.arena_rosnav_rl.trainer.arena_trainer import populate_agent_spec
 from arena_training.arena_rosnav_rl.utils.config import load_training_config
 
 CONFIGS = pathlib.Path(__file__).parents[1] / "configs"
@@ -26,7 +25,7 @@ MANIPULATOR = pytest.mark.requires_installed("rbkairos", "arm/ur", "gripper/robo
 def _action_space(config_name: str, **agent_update: object) -> object:
     config = load_training_config(str(CONFIGS / config_name))
     config.agent_config = config.agent_config.model_copy(update=agent_update)
-    ArenaTrainer._populate_agent_spec(types.SimpleNamespace(config=config))
+    populate_agent_spec(config)
     return config.agent_config.action_space
 
 
