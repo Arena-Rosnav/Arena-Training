@@ -98,7 +98,7 @@ datasources:
 
   # Arena pedestrian detection (arena_people_msgs)
   arena_pedestrian_detections:
-    type: arena_people_msgs/Pedestrians  # → ArenaPedestrianDetections
+    type: arena_people_msgs/PedestrianFrame  # → ArenaPedestrianDetections
     params:
       topic: "arena_peds"              # Rebased onto the env namespace at load
       up_to_date_required: false
@@ -170,7 +170,11 @@ datasources:
       topic: "gripper_right_finger/contact"
       expiry: 0.2
       up_to_date_required: false
-  
+
+  task_phase:
+    type: TaskPhaseCollector
+    params:
+      topic: "task_phase"
 
   # ---------------------------------------------------------------------------
   # OPTIONAL COLLECTORS: Additional sensors for advanced configurations
@@ -225,17 +229,6 @@ datasources:
   laser_safety_violation:
     type: LaserSafeDistanceGenerator         # Checks if obstacles are within safety distance
 
-  
-  # Manipulation
-  gripper_target_relative_pose:
-    type: GripperTargetRelativePoseGenerator
-    params:
-      direction_epsilon: 0.05
-
-  grasp_dist_angle:
-    type: GraspDistanceAngleGenerator
-
-
   # Gripper
   grasp_state:
     type: GraspStateGenerator
@@ -246,10 +239,8 @@ datasources:
       min_normal_alignment: 0.5
   
   # Poses
-  target_pose:
-    type: ObjectPoseTFGenerator
-    params:
-      source_frame: target_cube
+  manipulation_target:
+    type: ManipulationTargetGenerator
 
   end_effector_pose_from_tf:
     type: ObjectPoseTFGenerator
@@ -271,6 +262,15 @@ datasources:
   
   grasp_point:
     type: GraspPointGenerator
+    params: {}
+
+  gripper_target_relative_pose:
+    type: GripperTargetRelativePoseGenerator
+    params:
+      direction_epsilon: 0.05
+
+  grasp_dist_angle:
+    type: GraspDistanceAngleGenerator
     params: {}
 
   # ---------------------------------------------------------------------------
@@ -310,7 +310,7 @@ datasources:
   # ---------------------------------------------------------------------------
   # ARENA PEDESTRIAN ANALYSIS GENERATORS - Arena-specific pedestrian features
   # ---------------------------------------------------------------------------
-  # These generators process arena_people_msgs/Pedestrians data with full pose,
+  # These generators process arena_people_msgs/PedestrianFrame data with full pose,
   # twist, and animation state information from the Arena simulator.
   
   # Arena pedestrian position processing
