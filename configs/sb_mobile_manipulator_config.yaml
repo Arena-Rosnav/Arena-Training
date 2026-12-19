@@ -68,7 +68,6 @@ agent_config:
     reward_function_dict:
       object_lifted:
         reward: 20
-        target: target_cube
         lift_height: 0.05
         min_height: 0.5
         acquire_steps: 3
@@ -77,11 +76,9 @@ agent_config:
         _on_safe_dist_violation: true
       grasp:
         reward: 12
-        target: target_cube
         _on_safe_dist_violation: true
       object_retention:
-        reward: 8
-        target: target_cube
+        reward: -6
         _on_safe_dist_violation: true
       arm_reach:
         pos_factor: 0.3

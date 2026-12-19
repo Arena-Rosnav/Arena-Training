@@ -97,11 +97,11 @@ datasources:
   #     up_to_date_required: false
 
   # Arena pedestrian detection (arena_people_msgs)
-  arena_pedestrian_detections:
-    type: arena_people_msgs/PedestrianFrame  # → ArenaPedestrianDetections
-    params:
-      topic: "arena_peds"              # Rebased onto the env namespace at load
-      up_to_date_required: false
+  # arena_pedestrian_detections:
+  #   type: arena_people_msgs/PedestrianFrame  # → ArenaPedestrianDetections
+  #   params:
+  #     topic: "arena_peds"              # Rebased onto the env namespace at load
+  #     up_to_date_required: false
 
   collision_monitor:
     type: nav2_msgs/CollisionMonitorState  # → SafetyStatus
