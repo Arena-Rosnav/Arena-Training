@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import pathlib
 
+import rclpy
 from rosnav_rl.cfg.action_spaces import DifferentialDriveActionSpace, DiscretizationCfg, DiscretizationStrategy
 
-from arena_training.arena_rosnav_rl.trainer.dreamerv3_trainer import DreamerV3Trainer, dreamer_agent_config
+from arena_training.arena_rosnav_rl.trainer.dreamerv3_trainer import DreamerV3Environment, DreamerV3Trainer, dreamer_agent_config
 from arena_training.arena_rosnav_rl.utils.config import load_training_config
 
 CONFIGS = pathlib.Path(__file__).parents[1] / "configs"
@@ -33,13 +34,24 @@ def test_a_discrete_action_space_keeps_its_action_mapping():
     assert not dreamer_agent_config(_agent_config(action_space=discrete), resume=False).normalized_actions
 
 
-def test_the_saved_training_config_records_the_normalized_actions(tmp_path):
+class _TrainerWithoutSimulation(DreamerV3Trainer):
+    def _setup_agent(self, *args: object, **kwargs: object) -> None:
+        return None
+
+    def _setup_environment(self, *args: object, **kwargs: object) -> None:
+        self.environment = DreamerV3Environment()
+
+
+def test_the_saved_training_config_records_the_normalized_actions(tmp_path, monkeypatch):
+    if not rclpy.ok():
+        rclpy.init()
+    monkeypatch.setenv("ROSNAV_AGENTS_DIR", str(tmp_path))
     config = load_training_config(str(CONFIGS / "dreamer_training_config.yaml"))
     config.agent_config = config.agent_config.model_copy(update={"action_space": FORWARD, "normalized_actions": False})
-    trainer = object.__new__(DreamerV3Trainer)
-    trainer.config = config
 
-    trainer._populate_agent_spec()
-    config.to_yaml(tmp_path / "training_config.yaml")
-
-    assert load_training_config(str(tmp_path / "training_config.yaml")).agent_config.normalized_actions
+    trainer = _TrainerWithoutSimulation(config, namespace_fn=lambda env_id: f"env_{env_id}")
+    try:
+        saved = tmp_path / config.agent_config.name / "training_config.yaml"
+        assert load_training_config(str(saved)).agent_config.normalized_actions
+    finally:
+        trainer.close()

@@ -28,6 +28,7 @@ agent_config:
         batch_size: 256  # Number of samples per gradient update (per environment)
         clip_range: 0.2  # Clipping parameter for PPO (limits policy update size)
         clip_range_vf: null  # Clipping parameter for value function (if None, no clipping)
+        compile_features_extractor: false  # Run the features extractor through torch.compile while training
         device: cuda  # Device to use for training (cpu, cuda, auto)
         ent_coef: 0.0  # Entropy coefficient for the loss calculation - higher values encourage exploration
         gae_lambda: 0.95  # Lambda for generalized advantage estimation - balances bias vs. variance
@@ -96,7 +97,7 @@ arena_cfg:
   general:
     # in debug_mode no agent directories will be created and no models will be saved
     # further no wandb logging and fake (simulated) multiprocessing for traceback
-    debug_mode: false  # Enable debugging features (no saving, no wandb, simplified multiprocessing)
+    debug_mode: false  # Enable debugging features (no saving, no wandb, simplified multiprocessing, envs on the global tf)
     goal_radius: 0.5  # Radius within which the goal is considered reached
     max_num_moves_per_eps: 600  # Maximum number of steps per episode before termination
     n_envs: 2  # Number of parallel training environments
@@ -107,6 +108,7 @@ arena_cfg:
     control_hz: 10.0  # Control frequency in Hz (wall-clock rate ≈ sim_realtime_factor × control_hz)
     env_seed: null  # root of the per-env episode seed streams (run_seed "<env_seed>-<i>"), null = random
     env_launch_args: []  # extra launch args per env, cycled, e.g. [[world:=office_1, humansim.local_planner:=orca]]
+    lanes: false  # one runtime per env, each on its own ROS domain (SB3 only, not with debug_mode)
 
   # Logging levels for rosnav_rl subsystems and this trainer
   # default_level applies to the entire rosnav_rl.* namespace;

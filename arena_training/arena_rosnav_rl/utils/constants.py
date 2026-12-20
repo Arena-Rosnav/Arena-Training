@@ -1,5 +1,7 @@
 from enum import Enum
 
+GRACE_STEPS = 3
+
 
 class Simulator(Enum):
     FLATLAND = "flatland"

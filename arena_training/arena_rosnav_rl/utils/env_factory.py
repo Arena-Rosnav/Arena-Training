@@ -26,6 +26,7 @@ from ..stable_baselines3.vec_wrapper import (
     VecStatsRecorder,
 )
 from .constants import Simulator
+from .launch_args import lane_domains
 
 
 def load_vec_framestack(stack_size: int, env: VecEnv) -> VecEnv:
@@ -129,7 +130,7 @@ def sb3_wrap_env(
     """
 
     def create_env(fncs: list[Callable[[], gym.Env]]) -> VecEnv:
-        return DelayedSubprocVecEnv(fncs, start_method="forkserver") if not general_cfg.debug_mode else GatheredDummyVecEnv(fncs)
+        return DelayedSubprocVecEnv(fncs, start_method="forkserver", domains=lane_domains(general_cfg)) if not general_cfg.debug_mode else GatheredDummyVecEnv(fncs)
 
     def apply_vec_stats_recorder(env: VecEnv) -> VecEnv:
         return (

@@ -1,4 +1,5 @@
 import threading
+from typing import Any
 
 import rclpy
 import rclpy.parameter
@@ -12,15 +13,15 @@ class SupervisorNode(TimeNode):
     # subscribes to relevant topics and manages the training lifecycle.
     # communicates with other nodes to coordinate training tasks (task reset, curriculum management, etc.).
 
-    def __init__(self, node_name: str):
-        super().__init__(node_name)
+    def __init__(self, node_name: str, **kwargs: Any):
+        super().__init__(node_name, **kwargs)
         self.get_logger().info(f"{node_name} has been started.")
         self._shutdown_event = threading.Event()
 
         # SingleThreadedExecutor: no pool threads, no GIL competition from
         # background executor threads.  spin_once() releases the GIL during
         # rcl_wait so the worker's main thread can run Python code concurrently.
-        self._executor = SingleThreadedExecutor()
+        self._executor = SingleThreadedExecutor(context=self.context)
         self._executor.add_node(self)
         self._spin_thread = threading.Thread(target=self._spin_loop)
 
@@ -63,9 +64,7 @@ class SupervisorNode(TimeNode):
                     )
                 # If the rclpy context died, exit cleanly instead of spinning hot.
                 try:
-                    import rclpy as _rclpy
-
-                    if not _rclpy.ok():
+                    if not self.context.ok():
                         break
                 except Exception:
                     break

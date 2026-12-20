@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import pathlib
-import types
 
 import pytest
 from rosnav_rl.cfg.action_spaces import (
@@ -16,7 +15,7 @@ from rosnav_rl.cfg.action_spaces import (
 from rosnav_rl.spaces import SpaceFactory
 
 from arena_training.arena_rosnav_rl.cfg.arena_cfg.robot import RobotCfg
-from arena_training.arena_rosnav_rl.trainer.arena_trainer import ArenaTrainer, action_ranges, mobile_action_space
+from arena_training.arena_rosnav_rl.trainer.arena_trainer import action_ranges, mobile_action_space, populate_agent_spec
 from arena_training.arena_rosnav_rl.utils.config import load_training_config
 
 CONFIGS = pathlib.Path(__file__).parents[1] / "configs"
@@ -25,7 +24,7 @@ CONFIGS = pathlib.Path(__file__).parents[1] / "configs"
 def _velocity_bounds(**agent_update: object) -> dict[str, float]:
     config = load_training_config(str(CONFIGS / "sb_training_config.yaml"))
     config.agent_config = config.agent_config.model_copy(update=agent_update)
-    ArenaTrainer._populate_agent_spec(types.SimpleNamespace(config=config))
+    populate_agent_spec(config)
     return config.agent_config.parameters.model_dump(include={"min_linear_vel", "max_linear_vel", "min_translational_vel", "max_translational_vel", "min_angular_vel", "max_angular_vel"})
 
 
@@ -80,7 +79,7 @@ def _populated(resume: bool = False, **agent_update: object):
     config = load_training_config(str(CONFIGS / "sb_training_config.yaml"))
     config.agent_config = config.agent_config.model_copy(update=agent_update)
     config.resume = resume
-    ArenaTrainer._populate_agent_spec(types.SimpleNamespace(config=config))
+    populate_agent_spec(config)
     return config.agent_config
 
 

@@ -2,8 +2,12 @@ import launch
 from arena_bringup.actions import IncludeLaunchDescriptionForward
 from arena_rclpy_mixins.launch_argument import LaunchArgument
 from arena_bringup.substitutions import deprecated_launch_args
+from arena_training.arena_rosnav_rl.utils.config import get_config_path
+from arena_training.arena_rosnav_rl.utils.lane_launch import lane_actions
+from arena_training.arena_rosnav_rl.utils.launch_args import config_lanes
 from launch.actions import ExecuteProcess, OpaqueFunction
 from launch.launch_description_sources import PythonLaunchDescriptionSource
+from launch.logging import launch_config
 from launch.substitutions import PathJoinSubstitution
 from launch_ros.substitutions import ExecutableInPackage, FindPackageShare
 
@@ -29,14 +33,21 @@ def generate_launch_description():
         description='Start the runtime lockstep scheduler, off since the envs step the sim per gym step.',
     )
 
-    arena_launch = IncludeLaunchDescriptionForward(
-        PythonLaunchDescriptionSource(
-            PathJoinSubstitution([
-                FindPackageShare('arena_bringup'),
-                'launch', 'arena_runtime.launch.py',
-            ]),
-        ),
-    )
+    def _runtime() -> IncludeLaunchDescriptionForward:
+        return IncludeLaunchDescriptionForward(
+            PythonLaunchDescriptionSource(
+                PathJoinSubstitution([
+                    FindPackageShare('arena_bringup'),
+                    'launch', 'arena_runtime.launch.py',
+                ]),
+            ),
+        )
+
+    def _runtimes(context: launch.LaunchContext) -> list[launch.Action]:
+        lanes = config_lanes(get_config_path(train_config.substitution.perform(context)))
+        if not lanes:
+            return [_runtime()]
+        return lane_actions(lanes, context.environment, launch_config.log_dir, _runtime)
 
     train_agent = ExecuteProcess(
         cmd=[ExecutableInPackage('train_agent.py', 'arena_training'),
@@ -51,6 +62,6 @@ def generate_launch_description():
     return launch.LaunchDescription([
         OpaqueFunction(function=_aliases),
         *ld_items,
-        arena_launch,
+        OpaqueFunction(function=_runtimes),
         train_agent,
     ])

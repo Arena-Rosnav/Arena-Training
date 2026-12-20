@@ -25,8 +25,8 @@ import rclpy
 from arena_training.arena_rosnav_rl.cfg import RobotCfg
 from arena_training.arena_rosnav_rl.utils.argsparser import parse_training_args
 from arena_training.arena_rosnav_rl.utils.config import get_config_path, load_training_config
-from arena_training.arena_rosnav_rl.utils.launch_args import env_launch_args
-from arena_training.arena_rosnav_rl.utils.sim_bootstrap import spawn_envs, wait_for_simulation
+from arena_training.arena_rosnav_rl.utils.launch_args import env_launch_args, lane_domains
+from arena_training.arena_rosnav_rl.utils.sim_bootstrap import spawn_envs, spawn_lane_envs, wait_for_simulation
 from arena_training.arena_rosnav_rl.trainer import get_trainer
 
 # Configure logging
@@ -116,8 +116,9 @@ def main():
         n_envs: int = config.arena_cfg.general.n_envs
         per_env_launch_args = env_launch_args(config.arena_cfg.general, config.arena_cfg.robot)
 
-        with _stage(f"spawn_envs (n={n_envs})"):
-            env_map = spawn_envs(n_envs, per_env_launch_args)
+        domains = lane_domains(config.arena_cfg.general)
+        with _stage(f"spawn_envs (n={n_envs}, lanes={domains is not None})"):
+            env_map = spawn_lane_envs(domains, per_env_launch_args) if domains else spawn_envs(n_envs, per_env_launch_args)
 
         logger.info("building trainer for framework=%s", config.agent_config.framework.name)
 

@@ -22,6 +22,7 @@ def _worker(
     parent_remote: Connection,
     env_fn_wrapper: CloudpickleWrapper,
     worker_idx: int = -1,
+    domain: int | None = None,
 ) -> None:
     import os
 
@@ -43,6 +44,8 @@ def _worker(
             rclpy.shutdown()
     except Exception:
         pass
+    if domain is not None:
+        os.environ["ROS_DOMAIN_ID"] = str(domain)
     rclpy.init()
 
     env = _patch_env(env_fn_wrapper.var())
@@ -114,7 +117,7 @@ def _is_worker_error(result: object) -> bool:
 
 
 class DelayedSubprocVecEnv(SubprocVecEnv):
-    def __init__(self, env_fns: list[Callable[[], gym.Env]], start_method: str | None = None):
+    def __init__(self, env_fns: list[Callable[[], gym.Env]], start_method: str | None = None, domains: list[int] | None = None):
         self.waiting = False
         self.closed = False
         n_envs = len(env_fns)
@@ -127,6 +130,7 @@ class DelayedSubprocVecEnv(SubprocVecEnv):
             start_method = "forkserver" if forkserver_available else "spawn"
         self._ctx = mp.get_context(start_method)
         self._env_fns = env_fns
+        self._domains = domains
 
         self.remotes: list[Connection] = []
         self.processes: list[BaseProcess] = []
@@ -140,12 +144,12 @@ class DelayedSubprocVecEnv(SubprocVecEnv):
         observation_space, action_space = self.remotes[0].recv()
 
         self.parent_init(len(env_fns), observation_space, action_space)
-        self._gathered = all(self.get_attr("lockstep"))
+        self._gathered = domains is None and all(self.get_attr("lockstep"))
 
     def _start_worker(self, idx: int) -> None:
         """Start the worker for env slot idx and wait until its env is initialized."""
         remote, work_remote = self._ctx.Pipe()
-        args = (work_remote, remote, CloudpickleWrapper(self._env_fns[idx]), idx)
+        args = (work_remote, remote, CloudpickleWrapper(self._env_fns[idx]), idx, self._domains[idx] if self._domains else None)
         t_spawn = time.monotonic()
         process = self._ctx.Process(target=_worker, args=args, daemon=True)  # type: ignore[attr-defined]
         process.start()
@@ -219,10 +223,26 @@ class DelayedSubprocVecEnv(SubprocVecEnv):
         self._restarted[idx] = self._restart_worker(idx)
         return False
 
+    def _apply_actions(self, actions: np.ndarray) -> None:
+        """Send every worker its action before reading any reply, restarting the dead ones."""
+        sent = []
+        for idx, action in enumerate(actions):
+            try:
+                self.remotes[idx].send(("env_method", ("apply_action", (action,), {})))
+                sent.append(idx)
+            except (BrokenPipeError, ConnectionResetError):
+                self._restarted[idx] = self._restart_worker(idx)
+        for idx in sent:
+            try:
+                if not _is_worker_error(self.remotes[idx].recv()):
+                    continue
+            except (EOFError, ConnectionResetError):
+                pass
+            self._restarted[idx] = self._restart_worker(idx)
+
     def step_async(self, actions: np.ndarray) -> None:
         if self._gathered:
-            for index, action in enumerate(actions):
-                self._call_or_restart(index, "apply_action", action)
+            self._apply_actions(actions)
             if not self._call_or_restart(0, "step_sim"):
                 self._call_or_restart(0, "step_sim")
         for idx, action in enumerate(actions):

@@ -63,9 +63,13 @@ arena train sim:=gazebo robot.mobile:=rosnav_rl train_config:=/path/to/dreamer_t
 
 All launch args (`sim`, `world`, `robot`, `robot.mobile`, `robot.mobile.agent`, ...) flow through to `arena_runtime.launch.py` via [`IncludeLaunchDescriptionForward`](../arena_bringup/arena_bringup/actions.py). Fleet size is controlled by `arena_cfg.general.n_envs` in the YAML.
 
-`arena train` brings the runtime up with `lockstep:=false`, so no paced lockstep run competes with the envs for the sim. Gym steps are paced on the sim clock at `arena_cfg.general.control_hz`. With `arena_cfg.general.lockstep: true` the envs start the runtime's lockstep scheduler as a driven run (`/arena/sim_lifecycle/lockstep/start` with `driven`) and a gym step advances it by `arena_cfg.general.lockstep_step_seconds` through `/arena/sim_lifecycle/lockstep/advance`, which returns once every hard lockstep channel due at the new sim time has published for it. Each env measures the periods of its stamped observation streams marked `up_to_date_required` over its first 20 steps and registers them as hard channels, so from then on a step returns with those observations current. With several envs every env's action is applied, the sim is stepped once and then every env observes, in the SB3 vec env and in the DreamerV3 `simulate` loop alike.
+`arena train` brings the runtime up with `lockstep:=false`, so no paced lockstep run competes with the envs for the sim. Gym steps are paced on the sim clock at `arena_cfg.general.control_hz`. With `arena_cfg.general.lockstep: true` the envs start the runtime's lockstep scheduler as a driven run (`/arena/sim_lifecycle/lockstep/start` with `driven`) and a gym step advances it by `arena_cfg.general.lockstep_step_seconds` through `/arena/sim_lifecycle/lockstep/advance`, which returns once every hard lockstep channel due at the new sim time has published for it. Each env measures the periods of its stamped observation streams marked `up_to_date_required` over its first 20 steps and registers them as hard channels, so from then on a step returns with those observations current. With several envs every env's action is applied, the sim is stepped once and then every env observes, in the SB3 vec env and in the DreamerV3 `simulate` loop alike. The SB3 vec env sends every worker its action before it reads any reply, so the workers apply their actions at once, and a worker whose pipe is broken or whose apply failed is restarted in that phase before the sim steps.
 
-`agent_config.action_chunk: H` (SB3 only) makes the policy emit H commands per decision, run one per control tick by `VecActionChunk`. `total_timesteps`, `eval_freq` and `max_num_moves_per_eps` stay in control ticks, PPO discounts with gamma^H and gae_lambda^H per decision, and an env whose episode ends inside a chunk idles for the rest of it. The inference node plays a chunk out the same way. `agent_config.mirror: canonical | random` reflects observations and commands across the robot's forward axis (nearest pedestrian on the left, or whole episodes with probability one half). `arena_cfg.general.env_seed` gives env i the episode seed stream `run_seed:=<env_seed>-<i>`, and `arena_cfg.general.env_launch_args` gives env i entry i (cycled) of a list of extra launch args, such as its world or pedestrian driver.
+Each training worker reads the `tf_namespace` parameter of its env node and remaps `/tf` and `/tf_static` under it, so its node follows the env's own tf, and an empty namespace keeps the global topics. With `arena_cfg.general.debug_mode` the envs launch with `env.tf:=global`.
+
+`agent_config.action_chunk: H` (SB3 only) makes the policy emit H commands per decision, run one per control tick by `VecActionChunk`. `total_timesteps`, `eval_freq` and `max_num_moves_per_eps` stay in control ticks, PPO discounts with gamma^H and gae_lambda^H per decision, and an env whose episode ends inside a chunk idles for the rest of it. The inference node plays a chunk out the same way. `compile_features_extractor: true` in the PPO parameters runs the features extractor through `torch.compile` while training, the inference node runs it eagerly. `agent_config.mirror: canonical | random` reflects observations and commands across the robot's forward axis (nearest pedestrian on the left, or whole episodes with probability one half). `arena_cfg.general.env_seed` gives env i the episode seed stream `run_seed:=<env_seed>-<i>`, and `arena_cfg.general.env_launch_args` gives env i entry i (cycled) of a list of extra launch args, such as its world or pedestrian driver.
+
+`arena_cfg.general.lanes: true` gives every env its own runtime. The launch starts `n_envs` runtimes, lane 0 on the trainer's `ROS_DOMAIN_ID` and every other lane on the lowest domain from 2 up whose RTPS ports all lie below the ephemeral port range (2 to 100 on the default range) that is not the trainer's, is no fork's domain (`<fork>/domain` under `ARENA_FORKS_DIR` or `build/.forks`), has no bound RTPS port on this host and has no claim file `<owner>__<lane>__d<domain>.claim` in `ARENA_DOMAIN_CLAIMS_DIR`, default `tmp/box-lanes` beside `HOST_ARENA_WS_DIR` as `arena fork` reads it (claims named `<ARENA_DOMAIN_CLAIM_OWNER>__d<domain>.claim` are the run's own and do not count, unless they are lanes claims of a running launch). It books every picked lane domain with such a claim, owner `arena-lanes-<pid>` when `ARENA_DOMAIN_CLAIM_OWNER` is unset, holds an exclusive `flock` on each claim while it runs and removes the claims on shutdown. A lanes claim nobody holds the lock on belongs to a launch that died: the next lanes launch that reads it, from any container on the same kernel, ignores and removes it. The Arena dev and fork containers mount that host dir at the same path and set `ARENA_DOMAIN_CLAIMS_DIR` to it, so lanes in every container, `arena fork` and the host share one set of claims. It hands the picked domains to `train_agent.py` in `ARENA_LANE_DOMAINS` and gives each runtime its own `ROS_LOG_DIR` under the launch log dir. `train_agent.py` spawns env i as `arena/env_<i>` into runtime i, after that runtime's first `/clock`, and a lane without one within 120 s aborts the spawn. Each vec env worker joins the domain of its env and steps its own sim, so the gathered step is off and the vec env step stays one synchronous batch. The trainer creates the clients of each env node's services on a node in that env's domain, so the curriculum and eval callbacks reach every lane. The lane runtimes are not pinned to CPUs, they run on the cores the launch has. `lanes` runs on the SB3 vec env only: it is refused together with `debug_mode`, and the launch refuses it for DreamerV3.
 
 `arena train` is sugar for `arena feature training launch ...`. You can visualize the running simulation via `arena viz --all`.
 
@@ -102,6 +106,45 @@ Config resolution order:
 3. Name only — looked up in `arena_training/configs/`
 
 Training metrics are logged to **Weights & Biases** automatically. Trained agents are saved to `agents/<agent_name>/` (`training_config.yaml` + `best_model.zip`).
+
+### Batched training (no ROS)
+
+`train_batched.py` trains on flatsim's batched core (`flatsim.batch.BatchSim`):
+thousands of envs step and scan in one Warp launch, with no simulator, runtime
+or ROS in the loop. It needs the flatsim feature (`arena feature flatsim
+install`) and the `batched` extra of arena_training (`warp-lang`, `pillow`).
+`arena train` does not reach it, run the script directly:
+
+```bash
+ros2 run arena_training train_batched.py --config sb_training_config.yaml --world map_empty --device cuda:0 --seed 0
+```
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--config` | `sb_training_config.yaml` | training config, resolved like `train_agent.py` |
+| `--world` | `map_empty` | arena_simulation_setup world whose level-0 map and zones the envs run on |
+| `--device` | first CUDA device, else `cpu` | Warp device of the batched core, `cpu` or `cuda:N` |
+| `--seed` | `0` | episode placement and map draw seed |
+| `--physics-dt` | `0.0333` | physics step in seconds, the control step is `1 / control_hz` |
+
+It writes the same agent directory as `train_agent.py` (`training_config.yaml`,
+`last_model.zip`, `tick_<n>.zip` at `callbacks.checkpoint_ticks`) plus
+`episodes.csv`, one row per finished episode: `timesteps`, `wall_s`, `length`,
+`success`, `reason`, `return`. Limits:
+
+- Observation spaces: `ReducedLaserScanSpace`, `DistAngleToSubgoalSpace`,
+  `DistAngleToGoalSpace` and `LastActionSpace`, others raise.
+- Reward units: `RewardGoalReached`, `RewardSafeDistance`,
+  `RewardFactoredSafeDistance`, `RewardApproachGoal` and `RewardCollision`,
+  others raise.
+- `action_chunk` 1 only.
+- Only `task.staged.starting_stage` of the curriculum runs, static obstacles as
+  discs and dynamic ones as pedestrians. Interactive obstacles are dropped with
+  a warning and the `task.random.*.models` lists are not read. `stage_ticks`
+  raises, and `periodic_evaluation` is skipped with a warning.
+- `task.modes`, `general.env_seed` (`--seed` seeds the envs),
+  `general.env_launch_args`, `general.lockstep` and `general.lanes` are not
+  read.
 
 ### Available training configs (`arena_training/configs/`)
 

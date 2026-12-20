@@ -50,6 +50,7 @@ dependencies = [
     { name = "pydantic" },
     { name = "pygments" },
     { name = "pyinstrument" },
+    { name = "pyyaml" },
     { name = "rosnav-rl" },
     { name = "ruamel-yaml" },
     { name = "sb3-contrib" },
@@ -57,6 +58,12 @@ dependencies = [
     { name = "stable-baselines3" },
     { name = "torch" },
     { name = "wandb" },
+]
+
+[package.optional-dependencies]
+batched = [
+    { name = "pillow" },
+    { name = "warp-lang" },
 ]
 
 [package.dev-dependencies]
@@ -69,9 +76,11 @@ requires-dist = [
     { name = "attrs" },
     { name = "gymnasium", specifier = ">=1.0.0,<2.0.0" },
     { name = "optuna", specifier = ">=3.0.0,<6.0.0" },
+    { name = "pillow", marker = "extra == 'batched'" },
     { name = "pydantic", specifier = ">=2.10.6,<3.0.0" },
     { name = "pygments", specifier = ">=2.18.0,<3.0.0" },
     { name = "pyinstrument", specifier = ">=5.1.2" },
+    { name = "pyyaml" },
     { name = "rosnav-rl", editable = "deps/rosnav_rl/rosnav_rl" },
     { name = "ruamel-yaml", specifier = ">=0.17,<1.0" },
     { name = "sb3-contrib", specifier = ">=2.1.0,<3.0.0" },
@@ -79,7 +88,9 @@ requires-dist = [
     { name = "stable-baselines3", specifier = ">=2.1.0,<3.0.0" },
     { name = "torch", specifier = ">=2.0.0,<3.0.0" },
     { name = "wandb", specifier = ">=0.13.9,<1.0.0" },
+    { name = "warp-lang", marker = "extra == 'batched'" },
 ]
+provides-extras = ["batched"]
 
 [package.metadata.requires-dev]
 dev = [{ name = "pytest", specifier = ">=7.0.0" }]
@@ -1172,6 +1183,21 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/b2/83/49deab9447687625371435ca21b6da82f223f1c7d014d77386b9cb91833c/wandb-0.28.1-py3-none-win32.whl", hash = "sha256:4bc461cda3ce23a19d8df5e42981a664d95fa3231efb10fd1e85d9d4824c7d29", size = 24418398, upload-time = "2026-07-16T18:46:57.43Z" },
     { url = "https://files.pythonhosted.org/packages/bf/6f/ed6616b11ea15b8ceabedcaa567286c1c9ec65fa50563230a90bfb627cc5/wandb-0.28.1-py3-none-win_amd64.whl", hash = "sha256:d98a10370162b1e970850237114c56e9c4c58f3cb701e4b8cb38f36f6749fd52", size = 24418404, upload-time = "2026-07-16T18:47:00.427Z" },
     { url = "https://files.pythonhosted.org/packages/07/78/75b6827a6665337a715c5347c5edbd84eca660f7a0f48d8d6d24d1f66bee/wandb-0.28.1-py3-none-win_arm64.whl", hash = "sha256:4aa07f13dd3bcac2c0524c8d0f49f76e83ab5c1054fd09f3b1a436cfcde146a6", size = 22299006, upload-time = "2026-07-16T18:47:02.71Z" },
+]
+
+[[package]]
+name = "warp-lang"
+version = "1.20.1"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "numpy" },
+]
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/89/73/5b9c82ff64dc367f78d7b5a479a76ff6d57b69c468155f26bebb8c36a81d/warp_lang-1.20.1-py3-none-macosx_11_0_arm64.whl", hash = "sha256:92aa47ad5a797b7484747a058e613a2fb019a2a3748ea907f7c0b155d509833a", size = 28712253, upload-time = "2026-12-12T02:07:40.483Z" },
+    { url = "https://files.pythonhosted.org/packages/6d/b2/ef59b25024566056f6917e165f95fb14a46c35082da6b13dc2fd57c4776d/warp_lang-1.20.1-py3-none-manylinux_2_28_x86_64.whl", hash = "sha256:6b04a0f2bdba5a6ec3dac2339a5ed3b54ee5339daf14713d9a56ca667c2b0d72", size = 150155260, upload-time = "2026-12-12T02:08:06.981Z" },
+    { url = "https://files.pythonhosted.org/packages/52/f1/d95e131599923eadb2807559f62c918127194c06de9f99c7935f49649cdd/warp_lang-1.20.1-py3-none-manylinux_2_34_aarch64.whl", hash = "sha256:4bd7497f08bed7325592193a65bb5b8d07c522f3750adc3abbe8afa9326d82dd", size = 148661680, upload-time = "2026-12-12T02:08:37.778Z" },
+    { url = "https://files.pythonhosted.org/packages/36/6c/406ea1286415872ae2db576ea26e09cff0959d79b231aa81fa4e2c8b2938/warp_lang-1.20.1-py3-none-win_amd64.whl", hash = "sha256:685b615e5b2c484042fe0f803c98dbe92bea2cac1f3d600af227009cdbc37a22", size = 135790594, upload-time = "2026-12-12T02:09:10.139Z" },
+    { url = "https://files.pythonhosted.org/packages/91/76/ab7ae8c97ce67958fc81b52202ca5e4728bccbbc45911a1fd4c75156f448/warp_lang-1.20.1-py3-none-win_arm64.whl", hash = "sha256:aa50a5756953a39a829b479728c72689b4a0b6a8859e9c29f216b8826a4d2075", size = 124714595, upload-time = "2026-12-12T02:09:43.289Z" },
 ]
 
 [[package]]

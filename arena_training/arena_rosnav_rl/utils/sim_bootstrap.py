@@ -4,12 +4,15 @@ import asyncio
 import logging
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 import rclpy
 import rclpy.executors
 import rclpy.qos
 from arena_rclpy_mixins.Async import AsyncNode, ClientWrapper
+from arena_runtime.env.constants import Constants
 from arena_runtime_msgs.srv import SpawnEnv
+from rclpy.context import Context
 from rclpy.node import Node
 from rosgraph_msgs.msg import Clock
 
@@ -19,10 +22,12 @@ logger = logging.getLogger(__name__)
 async def _spawn_envs(
     n_envs: int,
     per_env_launch_args: list[list[str]],
+    context: Context | None = None,
+    namespaces: list[str] | None = None,
 ) -> dict[int, str]:
     """Call /arena/spawn_env n_envs times in parallel; returns idx -> ns map."""
-    node = AsyncNode("_spawn_envs_node")
-    executor = rclpy.executors.MultiThreadedExecutor()
+    node = AsyncNode("_spawn_envs_node", context=context)
+    executor = rclpy.executors.MultiThreadedExecutor(context=context)
     executor.add_node(node)
     spin_thread = threading.Thread(target=executor.spin, daemon=True)
     spin_thread.start()
@@ -36,6 +41,7 @@ async def _spawn_envs(
         async def _one(idx: int) -> tuple[int, str]:
             req = SpawnEnv.Request()
             req.headless = True
+            req.ns = namespaces[idx] if namespaces else ""
             req.launch_args = list(per_env_launch_args[idx])
             t_call = time.monotonic()
             resp = await cli.call_timeout(req)
@@ -65,27 +71,40 @@ async def _spawn_envs(
         node.destroy_node()
 
 
-def spawn_envs(n_envs: int, per_env_launch_args: list[list[str]]) -> dict[int, str]:
+def spawn_envs(n_envs: int, per_env_launch_args: list[list[str]], context: Context | None = None, namespaces: list[str] | None = None) -> dict[int, str]:
     """Synchronous entry point: spawn N envs and return idx -> ns map."""
-    return asyncio.run(_spawn_envs(n_envs, per_env_launch_args))
+    return asyncio.run(_spawn_envs(n_envs, per_env_launch_args, context, namespaces))
 
 
-def wait_for_simulation(timeout: float = 120.0) -> bool:
-    """Block until the simulation is fully loaded.
+def lane_env_namespace(lane: int) -> str:
+    """Env node name of lane i, distinct across the lanes."""
+    return f"arena/env_{lane}/{Constants.ENV_NODE_NAMESPACE}"
 
-    Waits for the first message on ``/clock`` which Gazebo (and other
-    simulators) only starts publishing once the physics engine is ready.
 
-    Args:
-        timeout: Maximum seconds to wait before giving up.
+def _spawn_lane_env(domain: int, launch_args: list[str], timeout: float, namespace: str) -> str:
+    context = Context()
+    rclpy.init(context=context, domain_id=domain)
+    try:
+        if not wait_for_simulation(timeout, context):
+            raise RuntimeError(f"runtime on ROS domain {domain} published no /clock within {timeout}s")
+        return spawn_envs(1, [launch_args], context, [namespace])[0]
+    finally:
+        rclpy.shutdown(context=context)
 
-    Returns:
-        ``True`` if the clock was received, ``False`` on timeout.
-    """
+
+def spawn_lane_envs(domains: list[int], per_env_launch_args: list[list[str]], timeout: float = 120.0) -> dict[int, str]:
+    """Spawn env i as arena/env_<i> into the runtime on ROS domain domains[i], all lanes at once, and return the idx -> ns map."""
+    with ThreadPoolExecutor(max_workers=len(domains)) as pool:
+        futures = [pool.submit(_spawn_lane_env, domain, per_env_launch_args[i], timeout, lane_env_namespace(i)) for i, domain in enumerate(domains)]
+        return {i: future.result() for i, future in enumerate(futures)}
+
+
+def wait_for_simulation(timeout: float = 120.0, context: Context | None = None) -> bool:
+    """Whether a first ``/clock`` message arrived on context (the default one when None) within timeout seconds."""
     logger.info("Waiting for simulation (listening for /clock)...")
     event = threading.Event()
 
-    node = Node("_wait_for_sim")
+    node = Node("_wait_for_sim", context=context)
 
     def _cb(msg: Clock):
         event.set()
@@ -98,7 +117,7 @@ def wait_for_simulation(timeout: float = 120.0) -> bool:
     )
     node.create_subscription(Clock, "/clock", _cb, clock_qos)
 
-    executor = rclpy.executors.SingleThreadedExecutor()
+    executor = rclpy.executors.SingleThreadedExecutor(context=context)
     executor.add_node(node)
     spin_thread = threading.Thread(target=executor.spin, daemon=True)
     spin_thread.start()

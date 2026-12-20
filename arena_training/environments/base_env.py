@@ -21,8 +21,10 @@ from arena_runtime_msgs.srv import LifecycleHold as LifecycleHoldSrv
 from arena_runtime_msgs.srv import LockstepAdvance, LockstepRegister, LockstepStart, ResetEpisode
 from control_msgs.action import GripperCommand
 from geometry_msgs.msg import Twist
+from rcl_interfaces.srv import GetParameters
 from rclpy.action import ActionClient
 from rclpy.client import Client
+from rclpy.impl.rcutils_logger import RcutilsLogger
 from rclpy.publisher import Publisher
 from rclpy.task import Future
 from rosnav_rl.cfg.action_spaces import CompositeActionSpace, GripperActionSpace, ManipulatorActionSpace
@@ -46,6 +48,7 @@ from trajectory_msgs.msg import JointTrajectory
 
 from arena_training.arena_rosnav_rl.cfg.arena_cfg.robot import RobotCfg
 from arena_training.arena_rosnav_rl.node import SupervisorNode
+from arena_training.arena_rosnav_rl.utils.constants import GRACE_STEPS
 from arena_training.arena_rosnav_rl.utils.envs import (
     determine_termination,
     get_gripper_command,
@@ -58,11 +61,13 @@ from arena_training.arena_rosnav_rl.utils.envs import (
 from arena_training.arena_rosnav_rl.utils.frames import RobotFrames
 from arena_training.arena_rosnav_rl.utils.type_alias.observation import InformationDict
 
-_GRACE_STEPS = 3
 _LOCKSTEP = "/arena/sim_lifecycle/lockstep"
 _GATE_WARMUP_STEPS = 20
+_RESET_PUBLISH_WAIT_S = 1.0
+_TF_NAMESPACE_TIMEOUT_S = 30.0
 _GATE_MIN_STAMPS = 5
 _GATE_PERIOD_MARGIN = 1.5
+_GRIPPER_WAIT_LOG_PERIOD = 10.0
 
 
 def call_sync[ResponseT](client: Client, request: object, response_type: type[ResponseT], timeout: float | None, name: str) -> ResponseT | None:
@@ -90,6 +95,30 @@ def call_sync[ResponseT](client: Client, request: object, response_type: type[Re
     return result
 
 
+def env_tf_namespace(env_node: str, timeout: float) -> str:
+    """The env node's tf_namespace parameter, empty when the env's tf lives on the global /tf."""
+    probe = rclpy.create_node(f"{env_node.strip('/').replace('/', '_')}_tf_probe")
+    try:
+        client = probe.create_client(GetParameters, f"{env_node}/get_parameters")
+        if not client.wait_for_service(timeout_sec=timeout):
+            raise RuntimeError(f"{env_node}/get_parameters not available after {timeout}s")
+        future = client.call_async(GetParameters.Request(names=["tf_namespace"]))
+        rclpy.spin_until_future_complete(probe, future, timeout_sec=timeout)
+        response = future.result()
+        if response is None or not response.values:
+            raise RuntimeError(f"{env_node} did not answer its tf_namespace within {timeout}s")
+        return response.values[0].string_value
+    finally:
+        probe.destroy_node()
+
+
+def tf_remap_args(tf_namespace: str) -> list[str]:
+    """ROS arguments that move /tf and /tf_static under tf_namespace, none for the global topics."""
+    if not tf_namespace:
+        return []
+    return ["--ros-args", *(arg for topic in ("/tf", "/tf_static") for arg in ("-r", f"{topic}:={tf_namespace}{topic}"))]
+
+
 def start_driven_lockstep(client: Client, timeout: float, attempts: int = 3) -> None:
     """Starts the runtime's driven lockstep run, re-sending a start whose response was lost, which a running driven run answers without a restart."""
     for _ in range(attempts):
@@ -100,6 +129,22 @@ def start_driven_lockstep(client: Client, timeout: float, attempts: int = 3) -> 
             raise RuntimeError(f"lockstep/start refused: {response.error_msg}")
         return
     raise RuntimeError(f"lockstep/start timed out {attempts} times after {timeout}s each")
+
+
+def wait_for_action_server(client: ActionClient, timeout: float | None, logger: RcutilsLogger, name: str) -> None:
+    """Waits for the action server up to `timeout` seconds (None waits forever), warning every `_GRIPPER_WAIT_LOG_PERIOD` seconds, and raises at the deadline."""
+    start = time.monotonic()
+    while True:
+        waited = time.monotonic() - start
+        period = _GRIPPER_WAIT_LOG_PERIOD if timeout is None else min(_GRIPPER_WAIT_LOG_PERIOD, max(timeout - waited, 0.0))
+        if client.wait_for_server(timeout_sec=period):
+            if waited >= _GRIPPER_WAIT_LOG_PERIOD:
+                logger.warning(f"{name} is up after {time.monotonic() - start:.1f} s")
+            return
+        waited = time.monotonic() - start
+        if timeout is not None and waited >= timeout:
+            raise RuntimeError(f"{name} not available after {waited:.1f} s")
+        logger.warning(f"{name} not available after {waited:.1f} s, still waiting")
 
 
 def gate_period(stamps: list[float], floor: float) -> float | None:
@@ -117,9 +162,9 @@ def goal_tolerance(record: EpisodeRecord, robot: str) -> float | None:
 
 
 def suppress_grace_collision(steps: int, reward: float, done: bool, info: InformationDict, reward_function: RewardFunction) -> tuple[float, bool]:
-    """Undoes a collision in the first `_GRACE_STEPS` steps of an episode: no termination, no latch, no penalty."""
+    """Undoes a collision in the first `GRACE_STEPS` steps of an episode: no termination, no latch, no penalty."""
     reason = info.get("done_reason")
-    if steps > _GRACE_STEPS or not done or not (reason == DONE_REASONS.COLLISION or str(reason) == str(DONE_REASONS.COLLISION)):
+    if steps > GRACE_STEPS or not done or not (reason == DONE_REASONS.COLLISION or str(reason) == str(DONE_REASONS.COLLISION)):
         return reward, done
     info.clear()
     for unit in reward_function.reward_units:
@@ -160,6 +205,7 @@ class ArenaBaseEnv(ABC, gymnasium.Env):
         Param[float]("service_wait_timeout", 30.0, "Seconds to wait for a runtime service to appear (negative = no limit)."),
         Param[float]("episode_wait_timeout", 60.0, "Seconds to wait for the next episode to start (negative = no limit)."),
         Param[float]("fleet_wait_timeout", 60.0, "Seconds to wait for the robot fleet to be published (negative = no limit)."),
+        Param[float]("gripper_wait_timeout", 120.0, "Seconds a reset waits for each gripper action server (negative = no limit)."),
     )
 
     def __init__(
@@ -290,7 +336,7 @@ class ArenaBaseEnv(ABC, gymnasium.Env):
             if not rclpy.ok():
                 rclpy.init()  # Initialize ROS in worker process (e.g. Parallel daemon subprocess)
             env_node_name = f"{self.env_ns.to_string()}_env".replace("/", "_")
-            self._node = SupervisorNode(node_name=env_node_name)
+            self._node = SupervisorNode(node_name=env_node_name, cli_args=tf_remap_args(env_tf_namespace(self.env_ns.to_string(), _TF_NAMESPACE_TIMEOUT_S)))
             self._owns_node = True
             self._node.set_parameters([rclpy.parameter.Parameter("use_sim_time", rclpy.parameter.Parameter.Type.BOOL, True)])
             self._node.start_spinning()
@@ -743,12 +789,14 @@ class ArenaBaseEnv(ABC, gymnasium.Env):
             self._steps_curr_episode = 0
             self._episode_reward_terms = {}
             self.__is_first_step = True
+            since: dict[str, int] | None = None
 
             if not self._first_reset_done:
                 # Managed mode: task_generator does not auto-spawn episode 1
                 # on activate (auto_reset=false), drive the first reset here.
                 self._first_reset_done = True
                 self._before_task_reset()
+                since = self.observation_collector.update_counts()
                 self.reset_task()
                 self._wait_for_new_episode(prev_id=0)
                 self._after_task_reset()
@@ -770,6 +818,7 @@ class ArenaBaseEnv(ABC, gymnasium.Env):
 
                 self.pause(False)
                 self._before_task_reset()
+                since = self.observation_collector.update_counts()
                 self.reset_task()
                 self._wait_for_new_episode(prev_id)
                 self._after_task_reset()
@@ -779,7 +828,7 @@ class ArenaBaseEnv(ABC, gymnasium.Env):
             self._reward_function.reset()
             self._model_space_manager.reset_spaces()
 
-            if self._latest_episode is not None and not self.observation_collector.wait_for_stamp(rclpy.time.Time.from_msg(self._latest_episode.start_time), self._timeout_param("service_wait_timeout")):
+            if self._latest_episode is not None and not self._wait_for_episode_sensors(rclpy.time.Time.from_msg(self._latest_episode.start_time), since):
                 self.node.get_logger().warn(f"[{self.env_ns.to_string()}] no sensor message from episode {self._latest_episode.episode_id} yet, the first observation may predate the reset")
 
             # Get the initial observation after reset.
@@ -794,12 +843,21 @@ class ArenaBaseEnv(ABC, gymnasium.Env):
         info = {}
         return self._encode_observation(obs_dict), info
 
+    def _wait_for_episode_sensors(self, start: rclpy.time.Time, since: dict[str, int] | None) -> bool:
+        """Waits for every fresh-data sensor to deliver a message received after `since` and stamped at or after `start`, stepping a held lockstep sim once if none arrives."""
+        timeout = self._timeout_param("service_wait_timeout")
+        if not self._lockstep:
+            return self.observation_collector.wait_for_stamp(start, timeout, since)
+        if self.observation_collector.wait_for_stamp(start, _RESET_PUBLISH_WAIT_S, since):
+            return True
+        self.step_sim()
+        return self.observation_collector.wait_for_stamp(start, timeout, since)
+
     def _open_grippers(self) -> None:
         """Waits for every gripper action server and sends it the open position."""
         for gripper in self._gripper_specs():
             client = self._gripper_action_clients[gripper.controller]
-            if not client.wait_for_server(timeout_sec=10.0):
-                raise RuntimeError(f"Gripper action server '{gripper.controller}/gripper_cmd' not available after 10s")
+            wait_for_action_server(client, self._timeout_param("gripper_wait_timeout"), self.node.get_logger(), f"[{self.env_ns.to_string()}] gripper action server '{gripper.controller}/gripper_cmd'")
             client.send_goal_async(get_gripper_command(gripper.positions["open"], gripper.max_effort))
 
     def close(self):
