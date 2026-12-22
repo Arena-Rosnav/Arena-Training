@@ -1,0 +1,142 @@
+# Controls whether to continue training from a previous checkpoint
+resume: false
+
+agent_config:
+  name: pick_and_lift
+
+  framework:
+    name: stable_baselines3
+    algorithm:
+      type: PPO # discriminator tag — PPO | A2C | TRPO | SAC | TD3 | TQC | CrossQ | generic
+      architecture_name: AGENT_7_ARM
+      checkpoint: best_model # checkpoint to load when resuming training (last_model or best_model)
+
+      parameters:
+        batch_size: 128          # or 256 if updates are noisy
+        n_epochs: 5
+        total_batch_size: 1024   # if sim speed allows; gives 512 steps/env with 2 envs
+        n_steps: null
+        learning_rate:
+          type: linear
+          kwargs:
+            initial_value: 0.0003
+            final_value: 0.00003
+        gamma: 0.99              # 0.995 if reward is sparse/late
+        gae_lambda: 0.95         # 0.97 if sparse/late
+        clip_range: 0.2
+        clip_range_vf: null
+        target_kl: 0.03
+        max_grad_norm: 0.5
+        vf_coef: 0.5             # or keep 0.22 while monitoring explained_variance
+        ent_coef: 0.0
+        normalize_advantage: true
+        use_sde: false
+        sde_sample_freq: -1
+        device: cuda
+        compile_features_extractor: false
+        seed: null
+        stats_window_size: 100
+        tensorboard_log: null
+        verbose: 2
+
+      parameters:
+        normalize: true
+        normalizer: max_abs
+
+      # reward function configuration
+      reward:
+        reward_unit_kwargs: null  # Additional arguments for reward units
+        verbose: 1
+
+        # Comprehensive test configuration for most reward units
+        reward_function_dict:
+          object_lifted:
+            reward: 20
+            lift_height: 0.05
+            min_height: 0.5
+            acquire_steps: 3
+            lift_steps: 3
+            terminate: true
+            _on_safe_dist_violation: true
+          grasp:
+            reward: 12
+            _on_safe_dist_violation: true
+          object_retention:
+            reward: -6
+            _on_safe_dist_violation: true
+          arm_reach:
+            pos_factor: 0.3
+            neg_factor: 0.4
+            orient_factor: 0.1
+
+arena_cfg:
+
+  robot:
+    robot_model: rbkairos
+    parts:
+      lidar:
+        - variant: sick_s300
+          mount: front
+      arm:
+        - variant: ur5e
+          mount: arm_mount
+      camera:
+        - variant: d435_color
+          mount: wrist_cam
+        - variant: d435_color
+          mount: arm_base_cam
+      gripper:
+        - variant: robotiq_2f_85
+          mount: gripper_mount
+
+  # general training configuration
+  general:
+    debug_mode: false 
+    goal_radius: 0.5 
+    max_num_moves_per_eps: 600 
+    n_envs: 2
+    n_timesteps: 4000000
+    no_gpu: false
+    safety_distance: 1.0
+    show_progress_bar: false
+    control_hz: 10.0
+
+  logging:
+    default_level: INFO          # rosnav_rl root level
+    overrides:
+      rosnav_rl.observations: WARNING
+      rosnav_rl.reward: WARNING
+      rosnav_rl.spaces: WARNING
+    ros_level: WARNING
+    ros_overrides: {}
+
+  task:
+    modes:
+      robots: random
+      obstacles: random
+      modules: staged
+
+  monitoring:
+    wandb:
+      enabled: false 
+      project_name: Arena-RL 
+      group: null
+      run_name: null
+      tags: null
+    episode_logging:
+      last_n_episodes: 25
+      record_actions: true
+    eval_metrics: false
+    training_metrics: true
+
+  callbacks:
+    periodic_evaluation:
+      eval_freq: 100000
+      max_num_moves_per_eps: 1200
+      n_eval_episodes: 20
+    stop_training_on_threshold:
+      threshold: 0.9
+      threshold_type: succ
+      verbose: 1
+
+  profiling: null
