@@ -113,24 +113,40 @@ def populate_agent_spec(config: arena_cfg.TrainingCfg) -> None:
     # Start from whatever the user set in the YAML (preserves normalize,
     # normalizer, and any other overrides), then stamp in the
     # values that must always come from the robot desc and the action space.
-    parameters = config.agent_config.parameters.model_copy(
-        update=dict(
-            laser_num_beams=laser.num_beams,
-            laser_angle_min=laser.angle.min,
-            laser_angle_increment=laser.angle.increment,
-            laser_max_range=laser.range,
-            min_linear_vel=linear[0],
-            max_linear_vel=linear[1],
-            min_angular_vel=angular[0],
-            max_angular_vel=angular[1],
-            min_translational_vel=lateral[0],
-            max_translational_vel=lateral[1],
-            robot_radius=robot_desc.radius,
-            safety_distance=general.safety_distance,
-            goal_radius=general.goal_radius,
-            max_steps=general.max_num_moves_per_eps,
-        )
+    parameter_update: dict[str, object] = dict(
+        laser_num_beams=laser.num_beams,
+        laser_angle_min=laser.angle.min,
+        laser_angle_increment=laser.angle.increment,
+        laser_max_range=laser.range,
+        min_linear_vel=linear[0],
+        max_linear_vel=linear[1],
+        min_angular_vel=angular[0],
+        max_angular_vel=angular[1],
+        min_translational_vel=lateral[0],
+        max_translational_vel=lateral[1],
+        robot_radius=robot_desc.radius,
+        safety_distance=general.safety_distance,
+        goal_radius=general.goal_radius,
+        max_steps=general.max_num_moves_per_eps,
     )
+    # The arm/gripper observation spaces describe the first arm and gripper
+    # the robot carries; take their hardware bounds from the action spaces
+    # built above so the observations match what the policy commands.
+    if arm_spaces:
+        arm = arm_spaces[0]
+        parameter_update.update(
+            arm_controller=arm.controller,
+            arm_joint_names=list(arm.joint_names),
+            arm_position_limits=list(arm.position_limits),
+            arm_velocity_limits=list(arm.velocity_limits),
+        )
+    if gripper_spaces:
+        gripper = gripper_spaces[0]
+        parameter_update.update(
+            gripper_positions=dict(gripper.positions),
+            gripper_max_effort=gripper.max_effort,
+        )
+    parameters = config.agent_config.parameters.model_copy(update=parameter_update)
 
     update: dict[str, object] = {"robot": robot_cfg.robot_model, "action_space": action_space, "parameters": parameters}
     if not config.resume:
