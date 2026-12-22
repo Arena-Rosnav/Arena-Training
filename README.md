@@ -164,7 +164,7 @@ Trained agents (` training_config.yaml` + `best_model.zip`) are saved under `are
 
 ### Deployment
 
-Trained agents are loaded by the `rosnav_rl` action server at inference time. See the [rosnav_rl README](deps/rosnav_rl/README.md) for deployment instructions.
+Trained agents are loaded by the `rosnav_rl` action server at inference time, from `best_model.zip` when the agent has one and from `last_model.zip` otherwise. A launch whose agent has neither stops at once with an error naming the agents that do. See the [rosnav_rl README](deps/rosnav_rl/README.md) for deployment instructions.
 
 Quick test without a simulator:
 ```bash

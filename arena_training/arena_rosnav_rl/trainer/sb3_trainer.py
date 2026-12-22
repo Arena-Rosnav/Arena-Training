@@ -230,6 +230,24 @@ class StableBaselines3Trainer(ArenaTrainer[SB3Environment]):
         chunk = self.config.agent_config.action_chunk
         if chunk > 1 and callback_cfg.periodic_evaluation is not None:
             callback_cfg = callback_cfg.model_copy(update={"periodic_evaluation": callback_cfg.periodic_evaluation.model_copy(update={"eval_freq": max(1, callback_cfg.periodic_evaluation.eval_freq // chunk)})})
+        self.tick_callbacks: list[BaseCallback] = []
+        task_cfg = self.config.arena_cfg.task
+        curriculum = (
+            TickScheduledCurriculum(
+                node=self._supervisor_node,
+                train_stages=curriculum_stage_lists(task_cfg),
+                stage_ticks=task_cfg.staged.stage_ticks,
+                ticks_per_step=chunk,
+                env_nodes=self.env_nodes,
+                timeout=task_cfg.staged.timeout,
+                verbose=1,
+                modes=task_cfg.env_mode_names(),
+            )
+            if task_cfg.runs_module("staged") and task_cfg.staged is not None and task_cfg.staged.stage_ticks is not None
+            else None
+        )
+        if curriculum is not None:
+            self.tick_callbacks.append(curriculum)
         self.eval_cb = init_sb3_callbacks(
             node=self._supervisor_node,
             eval_env=environment.eval_env,
@@ -241,22 +259,8 @@ class StableBaselines3Trainer(ArenaTrainer[SB3Environment]):
             debug_mode=self.config.arena_cfg.general.debug_mode,
             train_max_steps=self.config.arena_cfg.general.max_num_moves_per_eps,
             eval_max_steps=eval_max_steps,
+            is_last_stage=(lambda: curriculum.is_final_stage) if curriculum is not None else None,
         )
-        self.tick_callbacks: list[BaseCallback] = []
-        task_cfg = self.config.arena_cfg.task
-        if task_cfg.runs_module("staged") and task_cfg.staged is not None and task_cfg.staged.stage_ticks is not None:
-            self.tick_callbacks.append(
-                TickScheduledCurriculum(
-                    node=self._supervisor_node,
-                    train_stages=curriculum_stage_lists(task_cfg),
-                    stage_ticks=task_cfg.staged.stage_ticks,
-                    ticks_per_step=chunk,
-                    env_nodes=self.env_nodes,
-                    timeout=task_cfg.staged.timeout,
-                    verbose=1,
-                    modes=task_cfg.env_mode_names(),
-                )
-            )
         if arena_sb3_cfg.callbacks.checkpoint_ticks and not self.config.arena_cfg.general.debug_mode:
             self.tick_callbacks.append(TickCheckpointCallback(self.paths[Paths.Agent].path, arena_sb3_cfg.callbacks.checkpoint_ticks, ticks_per_step=chunk))
 

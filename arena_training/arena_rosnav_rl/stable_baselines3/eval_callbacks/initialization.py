@@ -70,6 +70,7 @@ def init_sb3_callbacks(
     train_max_steps: int,
     eval_max_steps: int,
     task_cfg: TaskCfg | None = None,
+    is_last_stage: Callable[[], bool] | None = None,
 ) -> SharedEnvEvalCallback:
     """
     Initialize Stable Baselines3 (SB3) callbacks for training and evaluation.
@@ -122,7 +123,7 @@ def init_sb3_callbacks(
             threshold_type=stop_train_cfg.threshold_type,
             threshold=stop_train_cfg.threshold,
             verbose=stop_train_cfg.verbose,
-            is_last_state_getter=(lambda: curriculum_cb.is_final_stage) if curriculum_cb else (lambda: True),
+            is_last_state_getter=(lambda: curriculum_cb.is_final_stage) if curriculum_cb else (is_last_stage or (lambda: True)),
         )
         callbacks.extend(stop_callbacks)
 
