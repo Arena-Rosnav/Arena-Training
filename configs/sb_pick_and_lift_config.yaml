@@ -3,6 +3,8 @@ resume: false
 
 agent_config:
   name: pick_and_lift
+  observations_config: observations/manipulator.yaml
+  action_space: null
 
   framework:
     name: stable_baselines3
@@ -39,35 +41,35 @@ agent_config:
         tensorboard_log: null
         verbose: 2
 
-      parameters:
-        normalize: true
-        normalizer: max_abs
+  parameters:
+    normalize: true
+    normalizer: max_abs
 
-      # reward function configuration
-      reward:
-        reward_unit_kwargs: null  # Additional arguments for reward units
-        verbose: 1
+  # reward function configuration
+  reward:
+    reward_unit_kwargs: null  # Additional arguments for reward units
+    verbose: 1
 
-        # Comprehensive test configuration for most reward units
-        reward_function_dict:
-          object_lifted:
-            reward: 20
-            lift_height: 0.05
-            min_height: 0.5
-            acquire_steps: 3
-            lift_steps: 3
-            terminate: true
-            _on_safe_dist_violation: true
-          grasp:
-            reward: 12
-            _on_safe_dist_violation: true
-          object_retention:
-            reward: -6
-            _on_safe_dist_violation: true
-          arm_reach:
-            pos_factor: 0.3
-            neg_factor: 0.4
-            orient_factor: 0.1
+    # Comprehensive test configuration for most reward units
+    reward_function_dict:
+      object_lifted:
+        reward: 20
+        lift_height: 0.05
+        min_height: 0.5
+        acquire_steps: 3
+        lift_steps: 3
+        terminate: true
+        _on_safe_dist_violation: true
+      grasp:
+        reward: 12
+        _on_safe_dist_violation: true
+      object_retention:
+        reward: -6
+        _on_safe_dist_violation: true
+      arm_reach:
+        pos_factor: 0.3
+        neg_factor: 0.4
+        orient_factor: 0.1
 
 arena_cfg:
 
