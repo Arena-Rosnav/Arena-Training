@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import logging
+import math
 import time
 from abc import ABC, abstractmethod
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from rclpy.parameter import Parameter
 from rosnav_rl.rl_agent import RL_Agent
@@ -25,7 +26,7 @@ from ..utils.training import (
 from ..utils.type_alias.observation import ClosableEnvironment
 
 if TYPE_CHECKING:
-    from arena_robots.caps import MobileSpec
+    from arena_robots.caps import ArmSpec, MobileSpec
     from rosnav_rl.cfg.action_spaces import ActionSpaceSpec, DifferentialDriveActionSpace, OmnidirectionalActionSpace
 
 _init_log = logging.getLogger("arena_training.init")
@@ -70,6 +71,14 @@ def mobile_action_space(robot: MobileSpec, configured: ActionSpaceSpec | None) -
     )
 
 
+def workspace_diagonal(arm: ArmSpec) -> float | None:
+    """Longest distance in m between two points of the arm's workspace box, None without a workspace in its cap."""
+    if arm.workspace is None:
+        return None
+    box = cast("dict[str, list[float]]", arm.workspace)
+    return math.dist(box["min"], box["max"])
+
+
 def populate_agent_spec(config: arena_cfg.TrainingCfg) -> None:
     """Derive action_space and parameters from the robot description.
 
@@ -78,7 +87,7 @@ def populate_agent_spec(config: arena_cfg.TrainingCfg) -> None:
     :class:`~rosnav_rl.cfg.parameters.AgentParameters` is built
     directly from the robot description and arena config.
     """
-    from rosnav_rl.cfg.action_spaces import CompositeActionSpace, GripperActionSpace, ManipulatorActionSpace
+    from rosnav_rl.cfg.action_spaces import CompositeActionSpace, DifferentialDriveActionSpace, GripperActionSpace, ManipulatorActionSpace, OmnidirectionalActionSpace
     from rosnav_rl.spaces.observation_space.observation_space_factory import SpaceFactory
 
     robot_cfg = config.arena_cfg.robot
@@ -87,50 +96,76 @@ def populate_agent_spec(config: arena_cfg.TrainingCfg) -> None:
     assert caps is not None
     assert robot_desc is not None
     general = config.arena_cfg.general
-    action_space = mobile_action_space(robot_desc, config.agent_config.action_space)
-    linear, lateral, angular = command_ranges(action_space)
-
-    # Carry over the discretization config from the agent_config YAML, then
-    # resolve it immediately using the robot's built-in discrete action list.
-    discretization_cfg = config.agent_config.discretization
-    if discretization_cfg is not None and action_space.discrete_actions is None:
-        action_space = action_space.model_copy(update={"discretization": discretization_cfg})
-        action_space = action_space.resolve_discretization(robot_discrete_actions=robot_desc.actions.discrete if robot_desc.actions is not None else None)
-
-    arm_spaces = [ManipulatorActionSpace.from_config(arm_spec) for arm_spec in (caps.arm or {}).values()]
-    if arm_spaces:
-        action_space = CompositeActionSpace(action_spaces=[action_space, *arm_spaces])
-
+    arm_specs = list((caps.arm or {}).values())
+    arm_spaces = [ManipulatorActionSpace.from_config(arm_spec) for arm_spec in arm_specs]
     gripper_spaces = [GripperActionSpace.from_config(gripper_spec) for gripper_spec in (caps.gripper or {}).values()]
-    if gripper_spaces:
-        action_space = CompositeActionSpace(action_spaces=[action_space, *gripper_spaces])
-
-    laser = robot_desc.laser
-    if laser is None:
-        raise ValueError(f"{robot_desc.path}: caps.yaml mobile needs a laser to size the policy's scan observation")
 
     # --- unified parameters from robot description + arena config ---
     # Start from whatever the user set in the YAML (preserves normalize,
     # normalizer, and any other overrides), then stamp in the
     # values that must always come from the robot desc and the action space.
-    parameters = config.agent_config.parameters.model_copy(
-        update=dict(
-            laser_num_beams=laser.num_beams,
-            laser_angle_min=laser.angle.min,
-            laser_angle_increment=laser.angle.increment,
-            laser_max_range=laser.range,
+    parameter_update: dict[str, object] = dict(
+        robot_radius=robot_desc.radius,
+        safety_distance=general.safety_distance,
+        goal_radius=general.goal_radius,
+        max_steps=general.max_num_moves_per_eps,
+    )
+
+    if robot_desc.drive:
+        action_space = mobile_action_space(robot_desc, config.agent_config.action_space)
+        linear, lateral, angular = command_ranges(action_space)
+        parameter_update.update(
             min_linear_vel=linear[0],
             max_linear_vel=linear[1],
             min_angular_vel=angular[0],
             max_angular_vel=angular[1],
             min_translational_vel=lateral[0],
             max_translational_vel=lateral[1],
-            robot_radius=robot_desc.radius,
-            safety_distance=general.safety_distance,
-            goal_radius=general.goal_radius,
-            max_steps=general.max_num_moves_per_eps,
         )
-    )
+
+        # Carry over the discretization config from the agent_config YAML, then
+        # resolve it immediately using the robot's built-in discrete action list.
+        discretization_cfg = config.agent_config.discretization
+        if discretization_cfg is not None and action_space.discrete_actions is None:
+            action_space = action_space.model_copy(update={"discretization": discretization_cfg})
+            action_space = action_space.resolve_discretization(robot_discrete_actions=robot_desc.actions.discrete if robot_desc.actions is not None else None)
+        if arm_spaces or gripper_spaces:
+            action_space = CompositeActionSpace(action_spaces=[action_space, *arm_spaces, *gripper_spaces])
+    else:
+        if isinstance(config.agent_config.action_space, (DifferentialDriveActionSpace, OmnidirectionalActionSpace)) or config.agent_config.discretization is not None:
+            raise ValueError(f"{robot_desc.path}: mobile.drive is false, agent_config.action_space and discretization only apply to a base that drives")
+        if not arm_spaces and not gripper_spaces:
+            raise ValueError(f"{robot_desc.path}: mobile.drive is false and the robot has neither an arm nor a gripper to act with")
+        action_space = CompositeActionSpace(action_spaces=[*arm_spaces, *gripper_spaces])
+
+    laser = robot_desc.laser
+    if laser is not None:
+        parameter_update.update(
+            laser_num_beams=laser.num_beams,
+            laser_angle_min=laser.angle.min,
+            laser_angle_increment=laser.angle.increment,
+            laser_max_range=laser.range,
+        )
+    elif robot_desc.drive:
+        raise ValueError(f"{robot_desc.path}: caps.yaml mobile needs a laser to size the policy's scan observation")
+
+    if arm_spaces:
+        arm = arm_spaces[0]
+        parameter_update.update(
+            arm_joint_names=list(arm.joint_names),
+            arm_position_limits=list(arm.position_limits),
+            arm_velocity_limits=list(arm.velocity_limits),
+        )
+        max_reach = workspace_diagonal(arm_specs[0])
+        if max_reach is not None:
+            parameter_update["max_reach"] = max_reach
+    if gripper_spaces:
+        gripper = gripper_spaces[0]
+        parameter_update.update(
+            gripper_positions=dict(gripper.positions),
+            gripper_max_effort=gripper.max_effort,
+        )
+    parameters = config.agent_config.parameters.model_copy(update=parameter_update)
 
     update: dict[str, object] = {"robot": robot_cfg.robot_model, "action_space": action_space, "parameters": parameters}
     if not config.resume:

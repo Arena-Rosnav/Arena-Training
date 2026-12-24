@@ -170,7 +170,18 @@ datasources:
       topic: "gripper_right_finger/contact"
       expiry: 0.2
       up_to_date_required: false
-  
+
+  target_pose:
+    type: StampedPoseCollector
+    params:
+      topic: "manipulation_target/pose"
+      transient_local: true
+
+  target_name:
+    type: std_msgs/String
+    params:
+      topic: "manipulation_target/name"
+      transient_local: true
 
   # ---------------------------------------------------------------------------
   # OPTIONAL COLLECTORS: Additional sensors for advanced configurations
@@ -218,20 +229,12 @@ datasources:
   dist_angle_to_goal:
     type: DistAngleToGoalGenerator           # Computes [distance, angle] to goal
 
-
   dist_angle_to_subgoal:
     type: DistAngleToSubgoalGenerator        # Computes [distance, angle] to subgoal
 
   # Safety and collision detection
   laser_safety_violation:
     type: LaserSafeDistanceGenerator         # Checks if obstacles are within safety distance
-
-  
-  # Manipulation
-  grasp_dist_angle:
-    type: GraspDistanceAngleGenerator
-    params:
-      direction_epsilon: 0.05
 
   # Gripper
   grasp_state:
@@ -243,10 +246,8 @@ datasources:
       min_normal_alignment: 0.5
   
   # Poses
-  target_pose:
-    type: ObjectPoseTFGenerator
-    params:
-      source_frame: target_cube
+  manipulation_target:
+    type: ManipulationTargetGenerator
 
   end_effector_pose_from_tf:
     type: ObjectPoseTFGenerator
@@ -268,6 +269,15 @@ datasources:
   
   grasp_point:
     type: GraspPointGenerator
+    params: {}
+
+  gripper_target_relative_pose:
+    type: GripperTargetRelativePoseGenerator
+    params:
+      direction_epsilon: 0.05
+
+  grasp_dist_angle:
+    type: GraspDistanceAngleGenerator
     params: {}
 
   # ---------------------------------------------------------------------------

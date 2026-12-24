@@ -88,11 +88,24 @@ agent_config:
         _on_safe_dist_violation: true
       collision:
         reward: -15
-      grasp:
+      object_lifted:
         reward: 20
+        lift_height: 0.05
+        min_height: 0.5
+        acquire_steps: 3
+        lift_steps: 3
+        terminate: true
+        _on_safe_dist_violation: true
+      grasp:
+        reward: 12
+        _on_safe_dist_violation: true
+      object_retention:
+        reward: -6
+        _on_safe_dist_violation: true
       arm_reach:
         pos_factor: 0.3
         neg_factor: 0.4
+        orient_factor: 0.1
 
 # CONTAINS THE FRAMEWORK CONFIGURATION FOR TRAINING 
 arena_cfg:

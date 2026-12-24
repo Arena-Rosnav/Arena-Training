@@ -2,19 +2,22 @@
 
 from __future__ import annotations
 
+import math
 import pathlib
 
+import attrs
 import pytest
 import rclpy
 from rosnav_rl.utils.yaml_io import loads_yaml
 from rclpy.node import Node
-from rosnav_rl.cfg.action_spaces import CompositeActionSpace, DiscretizationCfg, ManipulatorActionSpace, GripperActionSpace
+from rosnav_rl.cfg.action_spaces import CompositeActionSpace, DifferentialDriveActionSpace, DiscretizationCfg, GripperActionSpace, ManipulatorActionSpace
 from rosnav_rl.cfg.parameters import AgentParameters
 from rosnav_rl.observations.data_sources.collectors import ImageColorCollector, JointStateCollector
 from rosnav_rl.observations.data_sources.generators import ObjectPoseTFGenerator
 from rosnav_rl.observations.factory.factory import ObservationFactory, set_object_pose_frames, set_robot_pose_frames
 from rosnav_rl.reward import RewardUnitFactory
 
+from arena_training.arena_rosnav_rl.cfg.train import TrainingCfg
 from arena_training.arena_rosnav_rl.trainer.arena_trainer import populate_agent_spec
 from arena_training.arena_rosnav_rl.utils.config import load_training_config
 
@@ -27,6 +30,14 @@ def _action_space(config_name: str, **agent_update: object) -> object:
     config.agent_config = config.agent_config.model_copy(update=agent_update)
     populate_agent_spec(config)
     return config.agent_config.action_space
+
+
+def _config_without_laser(config_name: str) -> TrainingCfg:
+    config = load_training_config(str(CONFIGS / config_name))
+    robot = config.arena_cfg.robot
+    mobile = attrs.evolve(robot.robot_description, laser_block=None)
+    config.arena_cfg.robot = robot.model_copy(update={"robot_description": mobile})
+    return config
 
 
 @pytest.fixture
@@ -73,6 +84,36 @@ def test_manipulator_config_drives_the_gripper():
     assert gripper.num_dof == 1
 
 
+@MANIPULATOR
+def test_a_parked_base_leaves_only_the_arm_and_gripper_to_the_policy():
+    space = _action_space("sb_pick_and_lift_config.yaml")
+
+    assert [component.type for component in space.action_spaces] == ["arm", "gripper"]
+
+
+@MANIPULATOR
+def test_a_parked_base_needs_no_laser_and_a_driving_one_does():
+    populate_agent_spec(_config_without_laser("sb_pick_and_lift_config.yaml"))
+    with pytest.raises(ValueError, match="needs a laser"):
+        populate_agent_spec(_config_without_laser("sb_mobile_manipulator_config.yaml"))
+
+
+@MANIPULATOR
+def test_a_parked_base_refuses_a_drive_action_space():
+    with pytest.raises(ValueError, match=r"mobile\.drive is false"):
+        _action_space("sb_pick_and_lift_config.yaml", action_space=DifferentialDriveActionSpace())
+
+
+@MANIPULATOR
+def test_the_target_distance_scale_is_the_diagonal_of_the_arm_workspace():
+    config = load_training_config(str(CONFIGS / "sb_pick_and_lift_config.yaml"))
+    workspace = next(iter(config.arena_cfg.robot.effective_caps.arm.values())).workspace
+
+    populate_agent_spec(config)
+
+    assert config.agent_config.parameters.max_reach == pytest.approx(math.dist(workspace["min"], workspace["max"]))
+
+
 def test_a_robot_without_an_arm_keeps_its_drive_space():
     assert not isinstance(_action_space("sb_training_config.yaml"), CompositeActionSpace)
 
@@ -81,6 +122,13 @@ def test_a_robot_without_an_arm_keeps_its_drive_space():
 def test_discrete_drive_actions_cannot_drive_an_arm():
     with pytest.raises(ValueError, match="continuous sub-spaces only"):
         _action_space("sb_mobile_manipulator_config.yaml", discretization=DiscretizationCfg(strategy="navigational"))
+
+
+def test_the_driving_config_rewards_the_drive_and_the_arm():
+    units = loads_yaml((CONFIGS / "sb_mobile_manipulator_config.yaml").read_text())["agent_config"]["reward"]["reward_function_dict"]
+
+    assert {"goal_reached", "approach_goal", "safe_distance", "factored_safe_distance", "collision"} <= units.keys()
+    assert {"grasp", "object_lifted", "object_retention", "arm_reach"} <= units.keys()
 
 
 def test_the_manipulator_observations_build_the_arm_datasources(node):
