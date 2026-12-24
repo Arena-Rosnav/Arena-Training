@@ -10,27 +10,27 @@ agent_config:
   framework:
     name: stable_baselines3
     algorithm:
-      type: PPO # discriminator tag — PPO | A2C | TRPO | SAC | TD3 | TQC | CrossQ | generic
+      type: PPO # PPO | A2C | TRPO | SAC | TD3 | TQC | CrossQ | generic
       architecture_name: AGENT_7_ARM
       checkpoint: best_model # checkpoint to load when resuming training (last_model or best_model)
 
       parameters:
-        batch_size: 128          # or 256 if updates are noisy
+        batch_size: 128
         n_epochs: 5
-        total_batch_size: 1024   # if sim speed allows; gives 512 steps/env with 2 envs
+        total_batch_size: 1024
         n_steps: null
         learning_rate:
           type: linear
           kwargs:
             initial_value: 0.0003
             final_value: 0.00003
-        gamma: 0.99              # 0.995 if reward is sparse/late
-        gae_lambda: 0.95         # 0.97 if sparse/late
+        gamma: 0.99
+        gae_lambda: 0.95
         clip_range: 0.2
         clip_range_vf: null
         target_kl: 0.03
         max_grad_norm: 0.5
-        vf_coef: 0.5             # or keep 0.22 while monitoring explained_variance
+        vf_coef: 0.5
         ent_coef: 0.0
         normalize_advantage: true
         use_sde: false
@@ -51,7 +51,6 @@ agent_config:
     reward_unit_kwargs: null  # Additional arguments for reward units
     verbose: 1
 
-    # Comprehensive test configuration for most reward units
     reward_function_dict:
       object_lifted:
         reward: 20
@@ -98,9 +97,9 @@ arena_cfg:
 
   # general training configuration
   general:
-    debug_mode: false 
-    goal_radius: 0.5 
-    max_num_moves_per_eps: 600 
+    debug_mode: false
+    goal_radius: 0.5
+    max_num_moves_per_eps: 600
     n_envs: 2
     n_timesteps: 4000000
     no_gpu: false
@@ -125,8 +124,8 @@ arena_cfg:
 
   monitoring:
     wandb:
-      enabled: false 
-      project_name: Arena-RL 
+      enabled: false
+      project_name: Arena-RL
       group: null
       run_name: null
       tags: null
