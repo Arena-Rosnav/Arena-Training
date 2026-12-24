@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import signal
 import sys
 from pathlib import Path
 
@@ -14,6 +15,7 @@ from gymnasium import spaces
 from rosnav_rl.observations import DONE_REASONS
 from stable_baselines3 import PPO
 
+from arena_training.arena_rosnav_rl.node import SupervisorNode
 from arena_training.arena_rosnav_rl.stable_baselines3.vec_wrapper import VecStatsRecorder
 from arena_training.arena_rosnav_rl.stable_baselines3.vec_wrapper.delayed_subproc_vec_env import DelayedSubprocVecEnv
 
@@ -137,3 +139,23 @@ def test_worker_dead_between_steps_is_restarted_in_place(env: type[_PidEnv], dea
         assert obs[dead, 0] == venv.processes[dead].pid
     finally:
         venv.close()
+
+
+def _failing_env() -> gym.Env:
+    SupervisorNode("failing_env").start_spinning()
+    raise ValueError("the env cannot be built")
+
+
+def test_a_worker_whose_env_fails_ends_with_an_error():
+    with pytest.raises((EOFError, ConnectionError)):
+        DelayedSubprocVecEnv([_failing_env], start_method="forkserver")
+
+
+def test_a_waiting_worker_ends_on_sigterm():
+    env = DelayedSubprocVecEnv([lambda: _PidEnv(None)], start_method="forkserver")
+    (worker,) = env.processes
+
+    worker.terminate()
+    worker.join(timeout=20)
+
+    assert worker.exitcode == -signal.SIGTERM

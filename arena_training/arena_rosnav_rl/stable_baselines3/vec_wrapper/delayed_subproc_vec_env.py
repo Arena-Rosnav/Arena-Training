@@ -27,6 +27,7 @@ def _worker(
     import os
 
     import rclpy
+    from rclpy.signals import SignalHandlerOptions
     from stable_baselines3.common.env_util import is_wrapped
 
     # Worker inherits parent stdio but not logging config, so configure here.
@@ -46,9 +47,13 @@ def _worker(
         pass
     if domain is not None:
         os.environ["ROS_DOMAIN_ID"] = str(domain)
-    rclpy.init()
+    rclpy.init(signal_handler_options=SignalHandlerOptions.SIGINT)
 
-    env = _patch_env(env_fn_wrapper.var())
+    try:
+        env = _patch_env(env_fn_wrapper.var())
+    except BaseException:
+        rclpy.try_shutdown()
+        raise
     _init_log.info(f"{_tag} env constructed, awaiting commands")
     reset_info: dict[str, Any] | None = {}
     while True:

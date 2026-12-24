@@ -26,6 +26,7 @@ from rclpy.action import ActionClient
 from rclpy.client import Client
 from rclpy.impl.rcutils_logger import RcutilsLogger
 from rclpy.publisher import Publisher
+from rclpy.signals import SignalHandlerOptions
 from rclpy.task import Future
 from rosnav_rl.cfg.action_spaces import CompositeActionSpace, GripperActionSpace, ManipulatorActionSpace
 from rosnav_rl.cfg.parameters import AgentParameters
@@ -336,7 +337,7 @@ class ArenaBaseEnv(ABC, gymnasium.Env):
 
         if self._node is None:
             if not rclpy.ok():
-                rclpy.init()  # Initialize ROS in worker process (e.g. Parallel daemon subprocess)
+                rclpy.init(signal_handler_options=SignalHandlerOptions.SIGINT)  # Initialize ROS in worker process (e.g. Parallel daemon subprocess)
             env_node_name = f"{self.env_ns.to_string()}_env".replace("/", "_")
             self._node = SupervisorNode(node_name=env_node_name, cli_args=tf_remap_args(env_tf_namespace(self.env_ns.to_string(), _TF_NAMESPACE_TIMEOUT_S)))
             self._owns_node = True
