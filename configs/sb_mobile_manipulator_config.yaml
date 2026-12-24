@@ -66,6 +66,28 @@ agent_config:
 
     # Comprehensive test configuration for most reward units
     reward_function_dict:
+      goal_reached:
+        reward: 20
+        # _follow_subgoal must stay false: the robot reaches the actual nav2 goal,
+        # not the nearest subgoal (which is only min_lookahead_dist=2m away).
+        _follow_subgoal: false
+      safe_distance:
+        reward: -0.1
+      factored_safe_distance:
+        factor: -0.2
+      approach_goal:
+        pos_factor: 0.3
+        neg_factor: 0.4
+        _goal_update_threshold: 0.25
+        # _follow_subgoal: true — use the subgoal (proximal DRL controller waypoint)
+        # as the dense shaping target. The subgoal is fixed between controller updates
+        # (5 Hz), giving meaningful approach reward per step. The world-frame jump
+        # detection skips steps when the subgoal advances, preventing spurious reward.
+        # goal_reached terminates on the actual nav2 goal regardless.
+        _follow_subgoal: true
+        _on_safe_dist_violation: true
+      collision:
+        reward: -15
       object_lifted:
         reward: 20
         lift_height: 0.05

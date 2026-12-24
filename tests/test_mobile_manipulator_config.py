@@ -124,6 +124,13 @@ def test_discrete_drive_actions_cannot_drive_an_arm():
         _action_space("sb_mobile_manipulator_config.yaml", discretization=DiscretizationCfg(strategy="navigational"))
 
 
+def test_the_driving_config_rewards_the_drive_and_the_arm():
+    units = loads_yaml((CONFIGS / "sb_mobile_manipulator_config.yaml").read_text())["agent_config"]["reward"]["reward_function_dict"]
+
+    assert {"goal_reached", "approach_goal", "safe_distance", "factored_safe_distance", "collision"} <= units.keys()
+    assert {"grasp", "object_lifted", "object_retention", "arm_reach"} <= units.keys()
+
+
 def test_the_manipulator_observations_build_the_arm_datasources(node):
     config = loads_yaml((CONFIGS / "observations" / "manipulator.yaml").read_text())
     set_robot_pose_frames(config, "env_0/rbkairos", "base_link")
