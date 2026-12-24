@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import logging
+import math
 import time
 from abc import ABC, abstractmethod
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from rclpy.parameter import Parameter
 from rosnav_rl.rl_agent import RL_Agent
@@ -25,7 +26,7 @@ from ..utils.training import (
 from ..utils.type_alias.observation import ClosableEnvironment
 
 if TYPE_CHECKING:
-    from arena_robots.caps import MobileSpec
+    from arena_robots.caps import ArmSpec, MobileSpec
     from rosnav_rl.cfg.action_spaces import ActionSpaceSpec, DifferentialDriveActionSpace, OmnidirectionalActionSpace
 
 _init_log = logging.getLogger("arena_training.init")
@@ -70,6 +71,14 @@ def mobile_action_space(robot: MobileSpec, configured: ActionSpaceSpec | None) -
     )
 
 
+def workspace_diagonal(arm: ArmSpec) -> float | None:
+    """Longest distance in m between two points of the arm's workspace box, None without a workspace in its cap."""
+    if arm.workspace is None:
+        return None
+    box = cast("dict[str, list[float]]", arm.workspace)
+    return math.dist(box["min"], box["max"])
+
+
 def populate_agent_spec(config: arena_cfg.TrainingCfg) -> None:
     """Derive action_space and parameters from the robot description.
 
@@ -87,7 +96,8 @@ def populate_agent_spec(config: arena_cfg.TrainingCfg) -> None:
     assert caps is not None
     assert robot_desc is not None
     general = config.arena_cfg.general
-    arm_spaces = [ManipulatorActionSpace.from_config(arm_spec) for arm_spec in (caps.arm or {}).values()]
+    arm_specs = list((caps.arm or {}).values())
+    arm_spaces = [ManipulatorActionSpace.from_config(arm_spec) for arm_spec in arm_specs]
     gripper_spaces = [GripperActionSpace.from_config(gripper_spec) for gripper_spec in (caps.gripper or {}).values()]
 
     # --- unified parameters from robot description + arena config ---
@@ -142,11 +152,13 @@ def populate_agent_spec(config: arena_cfg.TrainingCfg) -> None:
     if arm_spaces:
         arm = arm_spaces[0]
         parameter_update.update(
-            arm_controller=arm.controller,
             arm_joint_names=list(arm.joint_names),
             arm_position_limits=list(arm.position_limits),
             arm_velocity_limits=list(arm.velocity_limits),
         )
+        max_reach = workspace_diagonal(arm_specs[0])
+        if max_reach is not None:
+            parameter_update["max_reach"] = max_reach
     if gripper_spaces:
         gripper = gripper_spaces[0]
         parameter_update.update(

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import pathlib
 
 import attrs
@@ -101,6 +102,16 @@ def test_a_parked_base_needs_no_laser_and_a_driving_one_does():
 def test_a_parked_base_refuses_a_drive_action_space():
     with pytest.raises(ValueError, match=r"mobile\.drive is false"):
         _action_space("sb_pick_and_lift_config.yaml", action_space=DifferentialDriveActionSpace())
+
+
+@MANIPULATOR
+def test_the_target_distance_scale_is_the_diagonal_of_the_arm_workspace():
+    config = load_training_config(str(CONFIGS / "sb_pick_and_lift_config.yaml"))
+    workspace = next(iter(config.arena_cfg.robot.effective_caps.arm.values())).workspace
+
+    populate_agent_spec(config)
+
+    assert config.agent_config.parameters.max_reach == pytest.approx(math.dist(workspace["min"], workspace["max"]))
 
 
 def test_a_robot_without_an_arm_keeps_its_drive_space():
