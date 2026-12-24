@@ -171,10 +171,17 @@ datasources:
       expiry: 0.2
       up_to_date_required: false
 
-  task_phase:
-    type: TaskPhaseCollector
+  target_pose:
+    type: StampedPoseCollector
     params:
-      topic: "task_phase"
+      topic: "manipulation_target/pose"
+      transient_local: true
+
+  target_name:
+    type: std_msgs/String
+    params:
+      topic: "manipulation_target/name"
+      transient_local: true
 
   # ---------------------------------------------------------------------------
   # OPTIONAL COLLECTORS: Additional sensors for advanced configurations

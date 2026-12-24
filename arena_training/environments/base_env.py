@@ -47,7 +47,7 @@ from rosnav_rl.utils.yaml_io import load_yaml
 from trajectory_msgs.msg import JointTrajectory
 
 from arena_training.arena_rosnav_rl.cfg.arena_cfg.robot import RobotCfg
-from arena_training.arena_rosnav_rl.node import SupervisorNode
+from arena_training.arena_rosnav_rl.node import ManipulationTargetRelay, SupervisorNode
 from arena_training.arena_rosnav_rl.utils.constants import GRACE_STEPS
 from arena_training.arena_rosnav_rl.utils.envs import (
     determine_termination,
@@ -290,6 +290,7 @@ class ArenaBaseEnv(ABC, gymnasium.Env):
         self._cmd_vel_pub = None
         self._joint_trajectory_pubs: dict[str, Publisher] = {}
         self._gripper_action_clients: dict[str, ActionClient] = {}
+        self._target_relay: ManipulationTargetRelay | None = None
         self._episode_state_sub = None
         self._latest_episode: EpisodeRecord | None = None
         self._episode_event = threading.Event()
@@ -477,10 +478,10 @@ class ArenaBaseEnv(ABC, gymnasium.Env):
         assert self.robot_ns is not None
         set_robot_pose_frames(config, *posixpath.split(self.frames.base))
 
-        arms = self._arm_specs()
-        grippers = self._gripper_specs()
+        if self._arm_specs():
+            self._target_relay = ManipulationTargetRelay(self.node, self.robot_ns)
 
-        if grippers:
+        if self._gripper_specs():
             set_grasp_frames(config, self.frames.robot)
 
         set_object_pose_frames(config, self.frames.env, self.frames.robot)
@@ -872,6 +873,8 @@ class ArenaBaseEnv(ABC, gymnasium.Env):
             self.node.destroy_publisher(self._cmd_vel_pub)
         for client in self._gripper_action_clients.values():
             client.destroy()
+        if self._target_relay is not None:
+            self._target_relay.destroy()
         if self._reset_task_srv is not None:
             self._reset_task_srv.destroy()
         if self._pause_srv is not None:
