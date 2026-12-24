@@ -78,12 +78,6 @@ arena_cfg:
     robot_model: rbkairos
     caps:
       mobile.drive: false
-      mobile.velocity_limits.linear: [0.0, 0.0]
-      mobile.velocity_limits.lateral: [0.0, 0.0]
-      mobile.velocity_limits.angular: [0.0, 0.0]
-      mobile.limits.velocity.linear: [0.0, 0.0]
-      mobile.limits.velocity.lateral: [0.0, 0.0]
-      mobile.limits.velocity.angular: [0.0, 0.0]
     parts:
       lidar:
         - variant: sick_s300

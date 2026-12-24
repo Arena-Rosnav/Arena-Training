@@ -195,6 +195,8 @@ agent_cfg:       # rosnav_rl agent: framework, observation spaces, action space
 
 `arena_cfg.robot` selects the robot: `robot_model`, assembly `parts`, mount `frames` and `caps`, the per-instance cap overrides. A `caps` key is `<cap>.<path>` mapping to a value or an operation (`{scale: a, offset: b}`, `{append: [...]}`, `{delete: true}`), the grammar of the [setup README](../arena_robots/arena_robots/config/setup/README.md#cap-overrides), and a part's own overrides go in its `caps` entry (paths within its cap instance). The action space, laser geometry and radius follow the overridden `mobile` cap (`mobile.limits` bounds the action space through the clamped `velocity_limits`), and the envs launch with the same instance through `robot:=<model>[...]`.
 
+A base with `mobile.drive: false` is parked: the policy commands only the arms and grippers, and the robot needs no laser unless an observation or reward reads one.
+
 ```yaml
 arena_cfg:
   robot:

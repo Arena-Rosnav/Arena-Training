@@ -57,6 +57,7 @@ from arena_training.arena_rosnav_rl.utils.envs import (
     joint_target_from_velocity,
     set_laser_topic,
     stow_duration,
+    without_laser,
 )
 from arena_training.arena_rosnav_rl.utils.frames import RobotFrames
 from arena_training.arena_rosnav_rl.utils.type_alias.observation import InformationDict
@@ -488,6 +489,9 @@ class ArenaBaseEnv(ABC, gymnasium.Env):
 
         set_pedestrians_topic(config, self.robot_ns.to_string())
         assert self._robot_cfg is not None
+        assert self._robot_cfg.robot_description is not None
+        if self._robot_cfg.laser_topic is None and not self._robot_cfg.robot_description.drive:
+            config = without_laser(config)
         set_laser_topic(config, self._robot_cfg.laser_topic)
 
         # Create the observation manager from the configuration

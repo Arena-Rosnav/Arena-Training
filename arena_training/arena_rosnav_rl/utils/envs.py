@@ -1,9 +1,13 @@
+from typing import cast
+
 import numpy as np
 from builtin_interfaces.msg import Duration
 from control_msgs.action import GripperCommand
 from geometry_msgs.msg import Twist
 from rosnav_rl.cfg.action_spaces import ManipulatorActionSpace
 from rosnav_rl.observations import DONE_REASONS
+from rosnav_rl.observations.data_sources.base import Generator
+from rosnav_rl.observations.factory.factory import ObservationFactory
 from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
 
 
@@ -110,6 +114,20 @@ def set_laser_topic(config: dict, topic: str | None) -> None:
         if topic is None:
             raise ValueError("observations config leaves a LaserScan topic to the robot, but the robot declares no laserscan sensor")
         params["topic"] = topic
+
+
+def without_laser(config: dict) -> dict:
+    """*config* without the LaserScan sources that leave their topic to the robot and every source or alias built on them."""
+    generators = cast("dict[str, type[Generator]]", ObservationFactory().list_available_types()["generators"])
+    datasources = dict(config.get("datasources", {}))
+    aliases = dict(config.get("aliases", {}))
+    dropped = {name for name, source in datasources.items() if source.get("type") == "sensor_msgs/LaserScan" and "topic" not in source.get("params", {})}
+    while dropped:
+        datasources = {name: source for name, source in datasources.items() if name not in dropped}
+        gone = dropped | {alias for alias, target in aliases.items() if target in dropped}
+        aliases = {alias: target for alias, target in aliases.items() if target not in dropped}
+        dropped = {name for name, source in datasources.items() if source["type"] in generators and gone & generators[source["type"]].requires.keys()}
+    return {**config, "aliases": aliases, "datasources": datasources}
 
 
 def stow_duration(
