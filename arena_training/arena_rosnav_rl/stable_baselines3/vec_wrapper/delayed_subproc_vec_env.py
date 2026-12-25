@@ -47,7 +47,7 @@ def _worker(
         pass
     if domain is not None:
         os.environ["ROS_DOMAIN_ID"] = str(domain)
-    rclpy.init(signal_handler_options=SignalHandlerOptions.SIGINT)
+    rclpy.init(signal_handler_options=SignalHandlerOptions.SIGINT)  # pyright: ignore[reportAttributeAccessIssue]
 
     try:
         env = _patch_env(env_fn_wrapper.var())

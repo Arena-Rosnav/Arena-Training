@@ -7,7 +7,7 @@ version = "0.1.0"
 description = "Deep Reinforcement Learning training pipeline for Arena-Rosnav"
 authors = [{ name = "Tuan Anh Roman Le", email = "anh.maxiking@hotmail.de" }]
 maintainers = [{ name = "Tuan Anh Roman Le", email = "anh.maxiking@hotmail.de" }]
-requires-python = "==3.12.*"
+requires-python = ">=3.12"
 dependencies = [
     # Deep Learning & RL
     "torch>=2.0.0,<3.0.0",

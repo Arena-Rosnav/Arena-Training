@@ -2,12 +2,13 @@ from typing import cast
 
 import numpy as np
 from builtin_interfaces.msg import Duration
-from control_msgs.action import GripperCommand
+from control_msgs.action import ParallelGripperCommand
 from geometry_msgs.msg import Twist
 from rosnav_rl.cfg.action_spaces import ManipulatorActionSpace
 from rosnav_rl.observations import DONE_REASONS
 from rosnav_rl.observations.data_sources.base import Generator
 from rosnav_rl.observations.factory.factory import ObservationFactory
+from sensor_msgs.msg import JointState
 from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
 
 
@@ -95,12 +96,9 @@ def joint_target_from_velocity(spec: ManipulatorActionSpace, velocity: np.ndarra
     return np.clip(base + np.asarray(velocity, dtype=np.float32) * dt, lo, hi)
 
 
-def get_gripper_command(position: float, max_effort: float) -> GripperCommand.Goal:
-    """GripperCommand goal driving the gripper joint to *position* with at most *max_effort*."""
-    goal = GripperCommand.Goal()
-    goal.command.position = position
-    goal.command.max_effort = max_effort
-    return goal
+def get_gripper_command(joint: str, position: float, max_effort: float) -> ParallelGripperCommand.Goal:
+    """ParallelGripperCommand goal driving *joint* to *position* with at most *max_effort*."""
+    return ParallelGripperCommand.Goal(command=JointState(name=[joint], position=[position], effort=[max_effort]))
 
 
 def set_laser_topic(config: dict, topic: str | None) -> None:

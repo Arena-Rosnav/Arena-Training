@@ -8,7 +8,7 @@ import uuid
 
 import pytest
 import rclpy
-from control_msgs.action import GripperCommand
+from control_msgs.action import ParallelGripperCommand
 from rclpy.action import ActionClient, ActionServer
 from rclpy.node import Node
 
@@ -21,7 +21,7 @@ def client_node():
         rclpy.init()
     node = Node("gripper_wait_test_client")
     action = f"/gripper_wait_test_{uuid.uuid4().hex}/gripper_controller/gripper_cmd"
-    client = ActionClient(node, GripperCommand, action)
+    client = ActionClient(node, ParallelGripperCommand, action)
     yield node, client, action
     client.destroy()
     node.destroy_node()
@@ -30,7 +30,7 @@ def client_node():
 def _serve_after(delay: float, action: str, servers: list[Node]) -> threading.Timer:
     def start() -> None:
         node = Node("gripper_wait_test_server")
-        ActionServer(node, GripperCommand, action, lambda goal: goal.succeed() or GripperCommand.Result())
+        ActionServer(node, ParallelGripperCommand, action, lambda goal: goal.succeed() or ParallelGripperCommand.Result())
         servers.append(node)
 
     timer = threading.Timer(delay, start)

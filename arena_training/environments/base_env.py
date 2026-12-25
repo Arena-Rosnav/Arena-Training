@@ -19,7 +19,7 @@ from arena_rclpy_mixins.params import Param, Range, declare
 from arena_runtime_msgs.msg import EpisodeRecord, LockstepChannel, LockstepRegistration, RobotFleet
 from arena_runtime_msgs.srv import LifecycleHold as LifecycleHoldSrv
 from arena_runtime_msgs.srv import LockstepAdvance, LockstepRegister, LockstepStart, ResetEpisode
-from control_msgs.action import GripperCommand
+from control_msgs.action import ParallelGripperCommand
 from geometry_msgs.msg import Twist
 from rcl_interfaces.srv import GetParameters
 from rclpy.action import ActionClient
@@ -337,7 +337,8 @@ class ArenaBaseEnv(ABC, gymnasium.Env):
 
         if self._node is None:
             if not rclpy.ok():
-                rclpy.init(signal_handler_options=SignalHandlerOptions.SIGINT)  # Initialize ROS in worker process (e.g. Parallel daemon subprocess)
+                # Initialize ROS in worker process (e.g. Parallel daemon subprocess)
+                rclpy.init(signal_handler_options=SignalHandlerOptions.SIGINT)  # pyright: ignore[reportAttributeAccessIssue]
             env_node_name = f"{self.env_ns.to_string()}_env".replace("/", "_")
             self._node = SupervisorNode(node_name=env_node_name, cli_args=tf_remap_args(env_tf_namespace(self.env_ns.to_string(), _TF_NAMESPACE_TIMEOUT_S)))
             self._owns_node = True
@@ -380,7 +381,7 @@ class ArenaBaseEnv(ABC, gymnasium.Env):
         if not self._latest_fleet.robots:
             raise RuntimeError(f"Robots fleet on '{robots_topic}' is empty; training requires at least one robot.")
 
-        robot = self._latest_fleet.robots[0].descriptor  # pyright: ignore[reportIndexIssue]
+        robot = self._latest_fleet.robots[0].descriptor
         self._robot_name = robot.name
         if self._robot_cfg is None:
             self._robot_cfg = RobotCfg(robot_model=robot.model)
@@ -437,8 +438,8 @@ class ArenaBaseEnv(ABC, gymnasium.Env):
 
         for gripper in self._gripper_specs():
             gripper_cmd_topic = self.robot_ns(f"{gripper.controller}/gripper_cmd").to_string()
-            self._gripper_action_clients[gripper.controller] = ActionClient(self.node, GripperCommand, gripper_cmd_topic)
-            self.node.get_logger().info(f"Created GripperCommand action client at: {gripper_cmd_topic}")
+            self._gripper_action_clients[gripper.controller] = ActionClient(self.node, ParallelGripperCommand, gripper_cmd_topic)
+            self.node.get_logger().info(f"Created ParallelGripperCommand action client at: {gripper_cmd_topic}")
 
         # Episode-state feed from task_generator (TRANSIENT_LOCAL).
         episode_topic = (self.env_ns / "state" / "episode").to_string()
@@ -639,7 +640,7 @@ class ArenaBaseEnv(ABC, gymnasium.Env):
             elif isinstance(spec, GripperActionSpace):
                 client = self._gripper_action_clients[spec.controller]
                 if client.server_is_ready():
-                    client.send_goal_async(get_gripper_command(float(decoded[0]), spec.max_effort))
+                    client.send_goal_async(get_gripper_command(spec.joint, float(decoded[0]), spec.max_effort))
                 else:
                     self.node.get_logger().warning(f"[{self.env_ns.to_string()}] {spec.controller}/gripper_cmd is not ready, gripper command dropped", throttle_duration_sec=5.0)
             elif spec.type in ("differential_drive", "omnidirectional"):
@@ -864,7 +865,7 @@ class ArenaBaseEnv(ABC, gymnasium.Env):
         for gripper in self._gripper_specs():
             client = self._gripper_action_clients[gripper.controller]
             wait_for_action_server(client, self._timeout_param("gripper_wait_timeout"), self.node.get_logger(), f"[{self.env_ns.to_string()}] gripper action server '{gripper.controller}/gripper_cmd'")
-            client.send_goal_async(get_gripper_command(gripper.positions["open"], gripper.max_effort))
+            client.send_goal_async(get_gripper_command(gripper.joint, gripper.positions["open"], gripper.max_effort))
 
     def close(self):
         """Cleans up ROS2 resources."""
