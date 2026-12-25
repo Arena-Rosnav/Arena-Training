@@ -84,7 +84,7 @@ class TimeSyncWrapper(_GymDelegatingWrapper):
             wall_gap_ms = (_t_entry_wall - self._last_step_exit_wall) * 1000
             # throttle_duration_sec=5.0: rcutils suppresses DDS publish within window
             # (check happens before the rosout publish, so suppressed calls have zero DDS overhead)
-            self.node.get_logger().warn(
+            self.node.get_logger().warning(
                 f"Control frequency missed! Desired: {desired_hz:.2f}Hz, Actual: {actual_hz:.2f}Hz, wall_gap={wall_gap_ms:.0f}ms",
                 throttle_duration_sec=5.0,
             )

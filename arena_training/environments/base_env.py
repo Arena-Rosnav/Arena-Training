@@ -401,7 +401,7 @@ class ArenaBaseEnv(ABC, gymnasium.Env):
 
         service_wait = self._timeout_param("service_wait_timeout")
         if not self._reset_task_srv.wait_for_service(timeout_sec=service_wait):
-            self.node.get_logger().warn(f"Service '{task_srv_name}' not available. Ensure the simulation and task_generator are running.")
+            self.node.get_logger().warning(f"Service '{task_srv_name}' not available. Ensure the simulation and task_generator are running.")
 
         pause_srv_name = "/arena/sim_lifecycle/hold"
         self._pause_srv = self.node.create_client(
@@ -410,7 +410,7 @@ class ArenaBaseEnv(ABC, gymnasium.Env):
             callback_group=rclpy.callback_groups.MutuallyExclusiveCallbackGroup(),
         )
         if not self._pause_srv.wait_for_service(timeout_sec=10.0):
-            self.node.get_logger().warn(f"Service '{pause_srv_name}' not available after 10s. Simulation pause/unpause will be disabled.")
+            self.node.get_logger().warning(f"Service '{pause_srv_name}' not available after 10s. Simulation pause/unpause will be disabled.")
             self._pause_srv = None
 
         if self._lockstep:
@@ -816,7 +816,7 @@ class ArenaBaseEnv(ABC, gymnasium.Env):
                 if not self._ready_event.is_set():
                     self.node.get_logger().info(f"[{self.env_ns.to_string()}] Holding reset until model is loaded...")
                     if not self._ready_event.wait(timeout=120.0):
-                        self.node.get_logger().warn("Ready signal timed out at 120 s, proceeding anyway.")
+                        self.node.get_logger().warning("Ready signal timed out at 120 s, proceeding anyway.")
 
                 prev_id = self._latest_episode.episode_id if self._latest_episode is not None else 0
 
@@ -835,7 +835,7 @@ class ArenaBaseEnv(ABC, gymnasium.Env):
             self._model_space_manager.reset_spaces()
 
             if self._latest_episode is not None and not self._wait_for_episode_sensors(rclpy.time.Time.from_msg(self._latest_episode.start_time), since):
-                self.node.get_logger().warn(f"[{self.env_ns.to_string()}] no sensor message from episode {self._latest_episode.episode_id} yet, the first observation may predate the reset")
+                self.node.get_logger().warning(f"[{self.env_ns.to_string()}] no sensor message from episode {self._latest_episode.episode_id} yet, the first observation may predate the reset")
 
             # Get the initial observation after reset.
             obs_dict = self.observation_collector.get_observations(is_terminal=False, is_first=True)
@@ -947,11 +947,11 @@ class ArenaBaseEnv(ABC, gymnasium.Env):
         if timeout is None:
             timeout = self._timeout_param("reset_task_timeout")
         if self._reset_task_srv is None:
-            self.node.get_logger().warn("Reset task service client is not available (client not created).")
+            self.node.get_logger().warning("Reset task service client is not available (client not created).")
             return False
 
         if not self._reset_task_srv.service_is_ready():
-            self.node.get_logger().warn("Reset task service not ready, waiting for task_generator...")
+            self.node.get_logger().warning("Reset task service not ready, waiting for task_generator...")
             if not self._reset_task_srv.wait_for_service(timeout_sec=self._timeout_param("service_wait_timeout")):
                 self.node.get_logger().error("Reset task service still unavailable. Episode will use stale goal. Verify that the simulation and task_generator are running.")
                 return False
@@ -1019,5 +1019,5 @@ class ArenaBaseEnv(ABC, gymnasium.Env):
                 return True
             self._episode_event.clear()
             self._episode_event.wait(timeout=0.1)
-        self.node.get_logger().warn(f"Timeout waiting for new episode after id={prev_id} ({timeout}s)")
+        self.node.get_logger().warning(f"Timeout waiting for new episode after id={prev_id} ({timeout}s)")
         return False
