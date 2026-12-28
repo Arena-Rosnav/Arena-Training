@@ -10,7 +10,7 @@ maintainers = [{ name = "Tuan Anh Roman Le", email = "anh.maxiking@hotmail.de" }
 requires-python = "==3.12.*"
 dependencies = [
     # Deep Learning & RL
-    "torch>=2.0.0,<3.0.0",
+    "torch~=2.15.0",
     "stable-baselines3>=2.1.0,<3.0.0",
     "sb3-contrib>=2.1.0,<3.0.0",
     "gymnasium>=1.0.0,<2.0.0",
