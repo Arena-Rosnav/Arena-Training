@@ -17,7 +17,7 @@ if TYPE_CHECKING:
 
 
 class TimeSyncWrapper(_GymDelegatingWrapper):
-    env: ArenaBaseEnv  # pyright: ignore[reportIncompatibleVariableOverride]
+    env: ArenaBaseEnv
 
     def __init__(self, env: ArenaBaseEnv, control_hz: float = 10.0, warning_slop: float = 0.1):
         """
