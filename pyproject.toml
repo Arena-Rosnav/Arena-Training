@@ -10,28 +10,28 @@ maintainers = [{ name = "Tuan Anh Roman Le", email = "anh.maxiking@hotmail.de" }
 requires-python = ">=3.12"
 dependencies = [
     # Deep Learning & RL
-    "torch>=2.0.0,<3.0.0",
-    "stable-baselines3>=2.1.0,<3.0.0",
-    "sb3-contrib>=2.1.0,<3.0.0",
-    "gymnasium>=1.0.0,<2.0.0",
+    "torch~=2.15.0",
+    "stable-baselines3~=2.9",
+    "sb3-contrib~=2.9",
+    "gymnasium~=1.4",
     # Training & Monitoring
-    "wandb>=0.13.9,<1.0.0",
-    "optuna>=3.0.0,<6.0.0",
+    "wandb~=0.32.0",
+    "optuna~=5.1",
     # Scientific Computing
-    "scipy>=1.10.0,<2.0.0",
+    "scipy~=1.18",
     # Utilities
     "attrs",
-    "pyyaml",
-    "pydantic>=2.10.6,<3.0.0",
-    "ruamel-yaml>=0.17,<1.0",
-    "pygments>=2.18.0,<3.0.0",
+    "pyyaml>=6.0,<7",
+    "pydantic~=2.14",
+    "ruamel-yaml~=0.19.1",
+    "pygments~=2.21",
     "rosnav-rl", # Include local dependency in dev too
-    "pyinstrument>=5.1.2",
+    "pyinstrument~=5.1",
 ]
 dynamic = ["license", "scripts", "entry-points"]
 
 [project.optional-dependencies]
-batched = ["warp-lang", "pillow"]
+batched = ["warp-lang~=1.20", "pillow>=13.0,<14"]
 
 # Fixed local dependency using [tool.uv.sources]
 [tool.uv.sources]
@@ -40,7 +40,7 @@ rosnav-rl = { path = "./deps/rosnav_rl/rosnav_rl", editable = true }
 # Convert project.optional-dependencies to uv dependency-groups
 [dependency-groups]
 dev = [
-    "pytest>=7.0.0",
+    "pytest~=9.2",
 ]
 
 [build-system]
