@@ -6,6 +6,7 @@ import json
 import logging
 import math
 import pathlib
+import signal
 from collections.abc import Callable
 
 import numpy as np
@@ -19,12 +20,14 @@ pytest.importorskip("flatsim.batch")
 from arena_training.arena_rosnav_rl.trainer.batched_trainer import BatchedSB3Trainer
 from arena_training.arena_rosnav_rl.utils.config import load_training_config
 from arena_training.arena_rosnav_rl.utils.envs import determine_termination
+from arena_training.arena_rosnav_rl.utils.hooks import TrainingHookStages
 from arena_training.environments.batched_env import BatchedVecEnv, load_map, stage_episodes, subgoal_lookahead
 from rosnav_rl.cfg.agent import AgentConfig
 from rosnav_rl.observations.utils.pose import Pose2DType
 from rosnav_rl.observations.utils.semantic import get_relative_pos_to_robot, straight_line_subgoal
 from rosnav_rl.observations.utils.static import DONE_REASONS
 from rosnav_rl.reward.reward_function import RewardFunction
+from stable_baselines3.common.callbacks import BaseCallback
 
 CONFIGS = pathlib.Path(__file__).resolve().parents[1] / "configs"
 
@@ -337,3 +340,33 @@ def test_batched_robot_takes_the_footprint_of_the_training_robot(tmp_path: pathl
     mobile = trainer.config.arena_cfg.robot.robot_description
     assert mobile.footprint
     assert _env(trainer).sim.robot.footprint == tuple((float(x), float(y)) for x, y in mobile.footprint)
+
+
+class _CtrlC(BaseCallback):
+    """Presses Ctrl-C in the second rollout."""
+
+    def _on_step(self) -> bool:
+        if self.num_timesteps > self.model.n_steps * self.training_env.num_envs:
+            signal.raise_signal(signal.SIGINT)
+        return True
+
+
+def test_a_training_stopped_with_ctrl_c_keeps_a_model_that_resumes(tmp_path: pathlib.Path):
+    def edit(raw: dict, resume: bool = False) -> None:
+        raw["arena_cfg"]["general"]["debug_mode"] = False
+        raw["agents_dir"] = str(tmp_path / "agents")
+        raw["resume"] = resume
+
+    trainer = _trainer(tmp_path, n_envs=2, edit=edit)
+    trainer.tick_callbacks.append(_CtrlC())
+    trainer.hook_manager.register(TrainingHookStages.ON_SAVE, lambda _: signal.raise_signal(signal.SIGINT))
+
+    trainer.train()
+    trainer.close()
+
+    steps = trainer._sb3_algorithm().num_timesteps
+    agent_dir = tmp_path / "agents" / "batched_test"
+    assert sorted(path.name for path in agent_dir.iterdir() if "model" in path.name) == ["last_model.zip"]
+    resumed = _trainer(tmp_path, n_envs=2, edit=lambda raw: edit(raw, resume=True))
+    assert resumed._sb3_algorithm().num_timesteps == steps > 0
+    resumed.close()

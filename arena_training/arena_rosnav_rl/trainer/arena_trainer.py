@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, cast
 
 from rclpy.parameter import Parameter
 from rosnav_rl.rl_agent import RL_Agent
+from rosnav_rl.utils.interrupts import handle_interrupts
 from rosnav_rl.utils.type_aliases import SupportedRLFrameworks
 
 import arena_training.arena_rosnav_rl.cfg as arena_cfg
@@ -306,7 +307,8 @@ class ArenaTrainer[EnvironmentType: ClosableEnvironment](ABC):
         Returns:
             None
         """
-        self._train_impl()
+        with handle_interrupts():
+            self._train_impl()
 
     def save(self, checkpoint: str, *args: object, **kwargs: object) -> None:
         """
@@ -356,7 +358,10 @@ class ArenaTrainer[EnvironmentType: ClosableEnvironment](ABC):
     def _save_model(self, checkpoint: str) -> None:
         """Save the trained model."""
         if not self.is_debug_mode:
-            self.agent.model.save(dirpath=self.paths[Paths.Agent].path, file_name=checkpoint)
+            directory = self.paths[Paths.Agent].path
+            print(f"Saving {checkpoint} to {directory}, Ctrl-C again quits without it.", flush=True)
+            self.agent.model.save(dirpath=directory, file_name=checkpoint)
+            print(f"Saved {checkpoint}.", flush=True)
 
     @abstractmethod
     def _register_framework_specific_hooks(self) -> None:

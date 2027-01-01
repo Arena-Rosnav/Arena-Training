@@ -50,6 +50,8 @@ class SupervisorNode(TimeNode):
                 # Use the executor to handle all callback groups
                 self._executor.spin_once(timeout_sec=0.001)
             except Exception as e:
+                if not self.context.ok():
+                    break
                 # Never let the spin thread die silently: dying makes every
                 # async service call wait forever on its completion event.
                 try:

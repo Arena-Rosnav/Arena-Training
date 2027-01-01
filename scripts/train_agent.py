@@ -28,6 +28,7 @@ from arena_training.arena_rosnav_rl.utils.config import get_config_path, load_tr
 from arena_training.arena_rosnav_rl.utils.launch_args import env_launch_args, lane_domains
 from arena_training.arena_rosnav_rl.utils.sim_bootstrap import spawn_envs, spawn_lane_envs, wait_for_simulation
 from arena_training.arena_rosnav_rl.trainer import get_trainer
+from rosnav_rl.utils.interrupts import handle_interrupts
 
 # Configure logging
 logging.basicConfig(
@@ -154,30 +155,31 @@ def main():
 if __name__ == "__main__":
     exit_code = 1
 
-    try:
-        # Initialize ROS 2 Python client library
-        logger.info("Initializing ROS 2...")
-        rclpy.init()
-
-        # Run main training function
-        exit_code = main()
-
-    except KeyboardInterrupt:
-        logger.info("\n\nTraining interrupted by user (Ctrl+C)")
-        exit_code = 130  # Standard exit code for SIGINT
-
-    except Exception as e:
-        logger.error(f"\n\nFatal error: {e}", exc_info=True)
-        exit_code = 1
-
-    finally:
-        # Ensure proper shutdown
+    with handle_interrupts():
         try:
-            if rclpy.ok():
-                logger.info("Shutting down ROS 2...")
-                rclpy.shutdown()
-        except Exception as e:
-            logger.error(f"Error during shutdown: {e}")
+            # Initialize ROS 2 Python client library
+            logger.info("Initializing ROS 2...")
+            rclpy.init()
 
-        logger.info(f"Exiting with code {exit_code}")
-        sys.exit(exit_code)
+            # Run main training function
+            exit_code = main()
+
+        except KeyboardInterrupt:
+            logger.info("\n\nTraining interrupted by user (Ctrl+C)")
+            exit_code = 130  # Standard exit code for SIGINT
+
+        except Exception as e:
+            logger.error(f"\n\nFatal error: {e}", exc_info=True)
+            exit_code = 1
+
+        finally:
+            # Ensure proper shutdown
+            try:
+                if rclpy.ok():
+                    logger.info("Shutting down ROS 2...")
+                    rclpy.shutdown()
+            except Exception as e:
+                logger.error(f"Error during shutdown: {e}")
+
+            logger.info(f"Exiting with code {exit_code}")
+    sys.exit(exit_code)

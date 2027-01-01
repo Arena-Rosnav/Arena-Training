@@ -107,6 +107,14 @@ Config resolution order:
 
 Training metrics are logged to **Weights & Biases** automatically. Trained agents are saved to `agents/<agent_name>/` (`training_config.yaml` + `best_model.zip`).
 
+### Stopping a training
+
+Ctrl-C ends a training and saves its model first: `last_model.zip` with Stable
+Baselines3, `latest.pt` with DreamerV3, both read again with `resume: true`. A
+second Ctrl-C at least 2 s after the first quits without the save. Model files
+are written as `<file>.partial` and renamed when complete, and a Ctrl-C during a
+checkpoint takes effect once that checkpoint is written.
+
 ### Batched training (no ROS)
 
 `train_batched.py` trains on flatsim's batched core (`flatsim.batch.BatchSim`):
