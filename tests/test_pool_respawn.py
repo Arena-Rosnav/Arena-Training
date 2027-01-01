@@ -159,3 +159,16 @@ def test_a_waiting_worker_ends_on_sigterm():
     worker.join(timeout=20)
 
     assert worker.exitcode == -signal.SIGTERM
+
+
+def test_closing_after_the_workers_ended_mid_step():
+    env = DelayedSubprocVecEnv([lambda: _PidEnv(None), lambda: _PidEnv(None)], start_method="forkserver")
+    env.reset()
+    for worker in env.processes:
+        worker.terminate()
+        worker.join(timeout=20)
+    env.waiting = True
+
+    env.close()
+
+    assert env.closed

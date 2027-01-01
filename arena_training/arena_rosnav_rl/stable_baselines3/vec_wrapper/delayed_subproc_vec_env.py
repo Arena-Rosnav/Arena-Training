@@ -1,3 +1,4 @@
+import contextlib
 import logging
 import multiprocessing as mp
 import time
@@ -98,7 +99,7 @@ def _worker(
                 remote.send(result)
             else:
                 raise NotImplementedError(f"`{cmd}` is not implemented in the worker")
-        except EOFError:
+        except (EOFError, KeyboardInterrupt):
             break
         except Exception as _e:
             # Surface worker-side exceptions to stderr instead of dying
@@ -258,6 +259,21 @@ class DelayedSubprocVecEnv(SubprocVecEnv):
             except (BrokenPipeError, ConnectionResetError):
                 self._restarted[idx] = self._restart_worker(idx)
         self.waiting = True
+
+    def close(self) -> None:
+        """Close every worker, also when some have already ended."""
+        if self.closed:
+            return
+        for remote in self.remotes:
+            with contextlib.suppress(EOFError, OSError):
+                if self.waiting:
+                    remote.recv()
+                remote.send(("close", None))
+        for process in self.processes:
+            process.join()
+        for remote in self.remotes:
+            remote.close()
+        self.closed = True
 
     def parent_init(
         self,

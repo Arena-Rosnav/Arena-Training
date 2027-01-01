@@ -53,6 +53,7 @@ def generate_launch_description():
         cmd=[ExecutableInPackage('train_agent.py', 'arena_training'),
              '--config', train_config.substitution],
         output='screen',
+        sigterm_timeout='60',
         on_exit=launch.actions.Shutdown(reason='train_agent exited'),
     )
 

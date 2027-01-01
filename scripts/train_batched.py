@@ -7,6 +7,7 @@ import sys
 
 from arena_training.arena_rosnav_rl.trainer.batched_trainer import BatchedSB3Trainer
 from arena_training.arena_rosnav_rl.utils.config import get_config_path, load_training_config
+from rosnav_rl.utils.interrupts import handle_interrupts
 
 
 def main() -> int:
@@ -28,4 +29,9 @@ def main() -> int:
 
 
 if __name__ == '__main__':
-    sys.exit(main())
+    with handle_interrupts():
+        try:
+            exit_code = main()
+        except KeyboardInterrupt:
+            exit_code = 130
+    sys.exit(exit_code)
