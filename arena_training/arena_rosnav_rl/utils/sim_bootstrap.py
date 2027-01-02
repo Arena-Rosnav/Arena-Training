@@ -5,6 +5,7 @@ import logging
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from typing import NamedTuple
 
 import rclpy
 import rclpy.executors
@@ -12,6 +13,7 @@ import rclpy.qos
 from arena_rclpy_mixins.Async import AsyncNode, ClientWrapper
 from arena_runtime.env.constants import Constants
 from arena_runtime_msgs.srv import SpawnEnv
+from rcl_interfaces.srv import GetParameters
 from rclpy.context import Context
 from rclpy.node import Node
 from rosgraph_msgs.msg import Clock
@@ -19,13 +21,30 @@ from rosgraph_msgs.msg import Clock
 logger = logging.getLogger(__name__)
 
 
+class SpawnedEnv(NamedTuple):
+    """Env node name and the world it runs."""
+
+    ns: str
+    world: str
+
+
+async def _env_world(node: AsyncNode, ns: str, timeout: float = 30.0) -> str:
+    """The world parameter of an env node, empty with a warning when it does not answer in time."""
+    cli: ClientWrapper = node.create_client_wrapper(GetParameters, f"/{ns.strip('/')}/get_parameters", timeout=timeout)
+    response = await cli.call_timeout(GetParameters.Request(names=["world"])) if await cli.ensure(timeout) else None
+    if response is None or not response.values:
+        node.get_logger().warning(f"{ns} did not answer its world, general.env_worlds leaves it empty")
+        return ""
+    return response.values[0].string_value
+
+
 async def _spawn_envs(
     n_envs: int,
     per_env_launch_args: list[list[str]],
     context: Context | None = None,
     namespaces: list[str] | None = None,
-) -> dict[int, str]:
-    """Call /arena/spawn_env n_envs times in parallel; returns idx -> ns map."""
+) -> dict[int, SpawnedEnv]:
+    """Call /arena/spawn_env n_envs times in parallel; returns idx -> env map."""
     node = AsyncNode("_spawn_envs_node", context=context)
     executor = rclpy.executors.MultiThreadedExecutor(context=context)
     executor.add_node(node)
@@ -38,7 +57,7 @@ async def _spawn_envs(
         await cli.ensure()
         node.get_logger().info("/arena/spawn_env is ready")
 
-        async def _one(idx: int) -> tuple[int, str]:
+        async def _one(idx: int) -> tuple[int, SpawnedEnv]:
             req = SpawnEnv.Request()
             req.headless = True
             req.ns = namespaces[idx] if namespaces else ""
@@ -50,19 +69,20 @@ async def _spawn_envs(
             log_hint = f" (log: {resp.log_path})" if resp.log_path else ""
             if not resp.success:
                 raise RuntimeError(f"SpawnEnv {idx} failed: {resp.error_msg}{log_hint}")
-            node.get_logger().info(f"env {idx} spawned at {resp.ns} in {time.monotonic() - t_call:.1f}s{log_hint}")
-            return idx, resp.ns
+            world = await _env_world(node, resp.ns)
+            node.get_logger().info(f"env {idx} spawned at {resp.ns} in world {world or 'unknown'} in {time.monotonic() - t_call:.1f}s{log_hint}")
+            return idx, SpawnedEnv(resp.ns, world)
 
         results = await asyncio.gather(*[_one(i) for i in range(n_envs)], return_exceptions=True)
-        env_map: dict[int, str] = {}
+        env_map: dict[int, SpawnedEnv] = {}
         errors: list[BaseException] = []
         for r in results:
             if isinstance(r, BaseException):
                 errors.append(r)
                 node.get_logger().error(f"spawn failed: {r!r}")
             else:
-                idx, ns = r
-                env_map[idx] = ns
+                idx, env = r
+                env_map[idx] = env
         if errors:
             raise RuntimeError(f"{len(errors)}/{n_envs} envs failed to spawn") from errors[0]
         return env_map
@@ -71,8 +91,8 @@ async def _spawn_envs(
         node.destroy_node()
 
 
-def spawn_envs(n_envs: int, per_env_launch_args: list[list[str]], context: Context | None = None, namespaces: list[str] | None = None) -> dict[int, str]:
-    """Synchronous entry point: spawn N envs and return idx -> ns map."""
+def spawn_envs(n_envs: int, per_env_launch_args: list[list[str]], context: Context | None = None, namespaces: list[str] | None = None) -> dict[int, SpawnedEnv]:
+    """Synchronous entry point: spawn N envs and return idx -> env map."""
     return asyncio.run(_spawn_envs(n_envs, per_env_launch_args, context, namespaces))
 
 
@@ -81,7 +101,7 @@ def lane_env_namespace(lane: int) -> str:
     return f"arena/env_{lane}/{Constants.ENV_NODE_NAMESPACE}"
 
 
-def _spawn_lane_env(domain: int, launch_args: list[str], timeout: float, namespace: str) -> str:
+def _spawn_lane_env(domain: int, launch_args: list[str], timeout: float, namespace: str) -> SpawnedEnv:
     context = Context()
     rclpy.init(context=context, domain_id=domain)
     try:
@@ -92,8 +112,8 @@ def _spawn_lane_env(domain: int, launch_args: list[str], timeout: float, namespa
         rclpy.shutdown(context=context)
 
 
-def spawn_lane_envs(domains: list[int], per_env_launch_args: list[list[str]], timeout: float = 120.0) -> dict[int, str]:
-    """Spawn env i as arena/env_<i> into the runtime on ROS domain domains[i], all lanes at once, and return the idx -> ns map."""
+def spawn_lane_envs(domains: list[int], per_env_launch_args: list[list[str]], timeout: float = 120.0) -> dict[int, SpawnedEnv]:
+    """Spawn env i as arena/env_<i> into the runtime on ROS domain domains[i], all lanes at once, and return the idx -> env map."""
     with ThreadPoolExecutor(max_workers=len(domains)) as pool:
         futures = [pool.submit(_spawn_lane_env, domain, per_env_launch_args[i], timeout, lane_env_namespace(i)) for i, domain in enumerate(domains)]
         return {i: future.result() for i, future in enumerate(futures)}

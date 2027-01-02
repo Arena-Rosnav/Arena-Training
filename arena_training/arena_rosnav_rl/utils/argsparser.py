@@ -17,8 +17,25 @@ def new_training_args(parser: argparse.ArgumentParser):
         "--robot",
         type=str,
         default=None,
-        help="robot model name (e.g. 'jackal', 'burger'); overrides robot_model in config",
+        help="robot of every env, like robot:=, overrides arena_cfg.robot in the config",
     )
+    parser.add_argument(
+        "--launched",
+        action="store_true",
+        help="the runtime was started with the same launch arguments, as arena train does",
+    )
+    parser.add_argument(
+        "launch_args",
+        nargs="*",
+        metavar="key:=value",
+        help="launch arguments for every env (e.g. world:=hospital_1), they win over the config",
+    )
+
+
+def take_launch_args(argv: list[str]) -> tuple[list[str], list[str]]:
+    """The key:=value entries before any --ros-args, which ROS would read as remaps, and argv without them."""
+    end = argv.index("--ros-args") if "--ros-args" in argv else len(argv)
+    return [arg for arg in argv[:end] if ":=" in arg], [arg for i, arg in enumerate(argv) if i >= end or ":=" not in arg]
 
 
 def parse_training_args(

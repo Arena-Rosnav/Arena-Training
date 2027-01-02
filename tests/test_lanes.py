@@ -281,7 +281,7 @@ module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
 context = LaunchContext()
 context.launch_configurations["train_config"] = sys.argv[2]
-actions = [e for e in module.generate_launch_description().entities if isinstance(e, OpaqueFunction)][-1].execute(context)
+actions = [a for e in module.generate_launch_description().entities if isinstance(e, OpaqueFunction) for a in e.execute(context) or []]
 env = {}
 for action in actions:
     for e in action.get_sub_entities() if isinstance(action, GroupAction) else [action]:
@@ -371,7 +371,7 @@ def test_every_lane_logs_into_its_own_directory(tmp_path):
 
 def test_launch_starts_one_shared_runtime_without_lanes(tmp_path):
     launched = _runtimes(_write_config(tmp_path / "shared.yaml", {"n_envs": 3}), tmp_path / "claims")
-    assert launched["actions"] == 1
+    assert launched["actions"] == 2
     assert launched["groups"] == 0
     assert not (tmp_path / "claims").exists()
 

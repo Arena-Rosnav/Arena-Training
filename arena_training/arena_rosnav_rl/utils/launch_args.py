@@ -11,8 +11,13 @@ from arena_training.arena_rosnav_rl.cfg.arena_cfg.general import GeneralCfg
 from arena_training.arena_rosnav_rl.cfg.arena_cfg.robot import RobotCfg
 
 
-def config_lanes(config_path: Path) -> int:
-    """Number of runtimes a training config asks for under lanes, 0 when its envs share one runtime, refusing lanes outside Stable Baselines3."""
+def given_env_count(value: str) -> int | None:
+    """The number of envs an `env.n:=` value asks for, None when it is none."""
+    return int(value) if value.isdecimal() and int(value) > 0 else None
+
+
+def config_lanes(config_path: Path, env_n: str = "") -> int:
+    """Number of runtimes a training config and a given env.n ask for under lanes, 0 when its envs share one runtime, refusing lanes outside Stable Baselines3."""
     config = yaml.safe_load(config_path.read_text()) or {}
     general = GeneralCfg(**(config.get("arena_cfg") or {}).get("general") or {})
     if not general.lanes:
@@ -20,7 +25,7 @@ def config_lanes(config_path: Path) -> int:
     framework = ((config.get("agent_config") or {}).get("framework") or {}).get("name", "stable_baselines3")
     if framework != "stable_baselines3":
         raise ValueError(f"lanes run on the SB3 vec env only, {config_path} trains with {framework}")
-    return general.n_envs
+    return given_env_count(env_n) or general.n_envs
 
 
 LANE_DOMAINS_ENV = "ARENA_LANE_DOMAINS"
@@ -152,7 +157,7 @@ def lane_domains(general: GeneralCfg, environ: Mapping[str, str] = os.environ) -
 
 
 def env_launch_args(general: GeneralCfg, robot: RobotCfg) -> list[list[str]]:
-    """Per-env `arena launch` arguments of a training run, one list per env."""
+    """Per-env `arena launch` arguments of a training run, one list per env: what the config asks for, general.env_launch_args last."""
     extra_args = general.env_launch_args
     seed = general.env_seed
     return [

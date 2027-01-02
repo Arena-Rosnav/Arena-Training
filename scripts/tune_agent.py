@@ -29,6 +29,7 @@ from rosnav_rl.utils.yaml_io import load_yaml, dump_yaml
 
 from arena_training.arena_rosnav_rl.cfg.arena_cfg.general import GeneralCfg
 from arena_training.arena_rosnav_rl.cfg.arena_cfg.robot import RobotCfg
+from arena_training.arena_rosnav_rl.utils.env_args import merge_env_args
 from arena_training.arena_rosnav_rl.utils.launch_args import env_launch_args
 from arena_training.arena_rosnav_rl.utils.sim_bootstrap import spawn_envs, wait_for_simulation
 
@@ -300,13 +301,20 @@ def main() -> int:
     if obs_cfg and not Path(obs_cfg).is_absolute():
         base_config_dict["agent_config"]["observations_config"] = str(base_config_path.parent / obs_cfg)
 
+    general = GeneralCfg.model_validate(base_config_dict["arena_cfg"]["general"])
+
     wait_for_simulation(timeout=120.0)
 
-    general = GeneralCfg.model_validate(base_config_dict["arena_cfg"]["general"])
     robot = RobotCfg.model_validate(base_config_dict["arena_cfg"].get("robot", {}))
+    notes: list[str] = []
+    merge_env_args(general, robot, {}, notes, [])
+    for note in notes:
+        logger.warning(note)
     per_env_launch_args = env_launch_args(general, robot)
     n_envs = general.n_envs
-    env_map = spawn_envs(n_envs, per_env_launch_args)
+    envs = spawn_envs(n_envs, per_env_launch_args)
+    env_map = {idx: env.ns for idx, env in envs.items()}
+    base_config_dict["arena_cfg"]["general"]["env_worlds"] = [envs[idx].world for idx in range(n_envs)]
 
     def namespace_fn(idx: int, m: dict[int, str] = env_map) -> str:
         return m[idx]

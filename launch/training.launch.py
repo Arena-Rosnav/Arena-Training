@@ -44,25 +44,35 @@ def generate_launch_description():
         )
 
     def _runtimes(context: launch.LaunchContext) -> list[launch.Action]:
-        lanes = config_lanes(get_config_path(train_config.substitution.perform(context)))
+        lanes = config_lanes(get_config_path(train_config.substitution.perform(context)), given_args.get('env.n', ''))
         if not lanes:
             return [_runtime()]
         return lane_actions(lanes, context.environment, launch_config.log_dir, _runtime)
 
-    train_agent = ExecuteProcess(
-        cmd=[ExecutableInPackage('train_agent.py', 'arena_training'),
-             '--config', train_config.substitution],
-        output='screen',
-        sigterm_timeout='60',
-        on_exit=launch.actions.Shutdown(reason='train_agent exited'),
-    )
+    given_args: dict[str, str] = {}
+
+    def _train_agent(_: launch.LaunchContext) -> list[launch.Action]:
+        return [
+            ExecuteProcess(
+                cmd=[ExecutableInPackage('train_agent.py', 'arena_training'),
+                     '--config', train_config.substitution, '--launched',
+                     *(f'{key}:={value}' for key, value in given_args.items() if key != 'train_config')],
+                output='screen',
+                sigterm_timeout='60',
+                on_exit=launch.actions.Shutdown(reason='train_agent exited'),
+            ),
+        ]
 
     def _aliases(context: launch.LaunchContext) -> None:
         deprecated_launch_args(context)
+        given_args.update(context.launch_configurations)
+        for key in given_args:
+            if key.startswith('robot.') and key.count('.') > 1:
+                del context.launch_configurations[key]
 
     return launch.LaunchDescription([
         OpaqueFunction(function=_aliases),
         *ld_items,
         OpaqueFunction(function=_runtimes),
-        train_agent,
+        OpaqueFunction(function=_train_agent),
     ])

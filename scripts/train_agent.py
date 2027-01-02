@@ -20,11 +20,12 @@ from contextlib import contextmanager
 
 import torch
 import rclpy
+import rclpy.utilities
 
 # Import arena_training subpackages
-from arena_training.arena_rosnav_rl.cfg import RobotCfg
-from arena_training.arena_rosnav_rl.utils.argsparser import parse_training_args
+from arena_training.arena_rosnav_rl.utils.argsparser import parse_training_args, take_launch_args
 from arena_training.arena_rosnav_rl.utils.config import get_config_path, load_training_config
+from arena_training.arena_rosnav_rl.utils.env_args import merge_args
 from arena_training.arena_rosnav_rl.utils.launch_args import env_launch_args, lane_domains
 from arena_training.arena_rosnav_rl.utils.sim_bootstrap import spawn_envs, spawn_lane_envs, wait_for_simulation
 from arena_training.arena_rosnav_rl.trainer import get_trainer
@@ -35,6 +36,7 @@ logging.basicConfig(
     level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s"
 )
 logger = logging.getLogger(__name__)
+logger.propagate = True
 
 
 @contextmanager
@@ -75,7 +77,7 @@ def validate_environment():
         logger.info("ROS 2 context initialized")
 
 
-def main():
+def main(launch_args: list[str]):
     """
     Main entry point for the training script.
 
@@ -91,7 +93,17 @@ def main():
     """
     overall_t0 = time.monotonic()
     try:
-        args, _ = parse_training_args()
+        args, unknown = parse_training_args(rclpy.utilities.remove_ros_args(sys.argv)[1:])
+        config_path = get_config_path(args.config)
+        with _stage("load_training_config"):
+            config = load_training_config(str(config_path))
+        assert config.arena_cfg.general is not None
+        robot_args = [f"robot:={args.robot}"] if args.robot else []
+        replaced, notes = merge_args(config.arena_cfg, [*args.launch_args, *unknown, *launch_args, *robot_args], launched=args.launched)
+        if replaced:
+            logger.info("the command line replaces in the training config: %s", ", ".join(replaced))
+        for note in notes:
+            logger.warning(note)
 
         with _stage("validate_environment"):
             validate_environment()
@@ -99,27 +111,20 @@ def main():
         with _stage("wait_for_simulation"):
             wait_for_simulation(timeout=120.0)
 
-        config_path = get_config_path(args.config)
-
         logger.info(f"\n{'='*70}")
         logger.info("  Arena Training Pipeline")
         logger.info(f"{'='*70}")
         logger.info(f"  Configuration: {config_path}")
         logger.info(f"{'='*70}\n")
 
-        with _stage("load_training_config"):
-            config = load_training_config(str(config_path))
-
-            if args.robot:
-                config.arena_cfg.robot = RobotCfg(robot_model=args.robot)
-
-        assert config.arena_cfg.general is not None
         n_envs: int = config.arena_cfg.general.n_envs
         per_env_launch_args = env_launch_args(config.arena_cfg.general, config.arena_cfg.robot)
 
         domains = lane_domains(config.arena_cfg.general)
         with _stage(f"spawn_envs (n={n_envs}, lanes={domains is not None})"):
-            env_map = spawn_lane_envs(domains, per_env_launch_args) if domains else spawn_envs(n_envs, per_env_launch_args)
+            envs = spawn_lane_envs(domains, per_env_launch_args) if domains else spawn_envs(n_envs, per_env_launch_args)
+        env_map = {idx: env.ns for idx, env in envs.items()}
+        config.arena_cfg.general.env_worlds = [envs[idx].world for idx in range(n_envs)]
 
         logger.info("building trainer for framework=%s", config.agent_config.framework.name)
 
@@ -133,6 +138,8 @@ def main():
             "full init complete in %.1fs, entering train loop",
             time.monotonic() - overall_t0,
         )
+        for note in notes:
+            logger.warning(note)
         try:
             trainer.train()
         finally:
@@ -154,6 +161,7 @@ def main():
 
 if __name__ == "__main__":
     exit_code = 1
+    given_launch_args, sys.argv = take_launch_args(sys.argv)
 
     with handle_interrupts():
         try:
@@ -162,7 +170,7 @@ if __name__ == "__main__":
             rclpy.init()
 
             # Run main training function
-            exit_code = main()
+            exit_code = main(given_launch_args)
 
         except KeyboardInterrupt:
             logger.info("\n\nTraining interrupted by user (Ctrl+C)")

@@ -61,7 +61,21 @@ arena train sim:=gazebo robot.mobile:=rosnav_rl train_config:=dreamer_training_c
 arena train sim:=gazebo robot.mobile:=rosnav_rl train_config:=/path/to/dreamer_training_config.yaml
 ```
 
-All launch args (`sim`, `world`, `robot`, `robot.mobile`, `robot.mobile.agent`, ...) flow through to `arena_runtime.launch.py` via [`IncludeLaunchDescriptionForward`](../arena_bringup/arena_bringup/actions.py). Fleet size is controlled by `arena_cfg.general.n_envs` in the YAML.
+All launch args flow through to `arena_runtime.launch.py` via [`IncludeLaunchDescriptionForward`](../arena_bringup/arena_bringup/actions.py), and every arg an env takes (`world`, `robot`, `robot.mobile`, `human`, `task.*`, ...) reaches every env. The command line wins over the training config, and a log line names what it replaced:
+
+| Argument | Replaces |
+| --- | --- |
+| `env.n` | `general.n_envs` |
+| `robot` | `arena_cfg.robot` with its parts, frames and caps |
+| `robot.<cap>.<field>` | that field of the robot's caps file, `robot.mobile.radius:=0.4` equals `robot:=<robot>[mobile.radius=0.4]` |
+| `task.robots`, `task.obstacles`, `task.modules` | `task.modes`, the trainer's own `staged` module stays |
+| `task.random.*`, `task.episode.goto_pose.tolerance.radius` | the value in every curriculum stage |
+| `task.episode.spawn.robot_clearance` | `general.safety_distance` as the spawn clearance |
+| `run_seed` | `general.env_seed` |
+| `log_level` (one plain level) | `logging.ros_level` |
+| any | the same argument in every entry of `general.env_launch_args` |
+
+The agent's `training_config.yaml` holds the result, so a training resumed from it keeps the arguments. An argument without effect never ends the start. A warning names it once the config is read and again when the training starts: a name nothing takes (with the closest names), a setting none of the robot's adapters reads, `robot.train:=false` and `task.episode.auto_reset:=true`, which a training sets itself, and a `robot` a training env cannot run. Names below `optim.` and `debug.` are not checked. `train_agent.py --config <config> [key:=value ...]` takes the same arguments for a runtime that is already up, and `tune_agent.py` checks `general.env_launch_args` the same way.
 
 `arena train` brings the runtime up with `lockstep:=false`, so no paced lockstep run competes with the envs for the sim. Gym steps are paced on the sim clock at `arena_cfg.general.control_hz`. With `arena_cfg.general.lockstep: true` the envs start the runtime's lockstep scheduler as a driven run (`/arena/sim_lifecycle/lockstep/start` with `driven`) and a gym step advances it by `arena_cfg.general.lockstep_step_seconds` through `/arena/sim_lifecycle/lockstep/advance`, which returns once every hard lockstep channel due at the new sim time has published for it. Each env measures the periods of its stamped observation streams marked `up_to_date_required` over its first 20 steps and registers them as hard channels, so from then on a step returns with those observations current. With several envs every env's action is applied, the sim is stepped once and then every env observes, in the SB3 vec env and in the DreamerV3 `simulate` loop alike. The SB3 vec env sends every worker its action before it reads any reply, so the workers apply their actions at once, and a worker whose pipe is broken or whose apply failed is restarted in that phase before the sim steps.
 
@@ -98,6 +112,9 @@ ros2 run arena_training train_agent.py --config dreamer_training_config.yaml
 
 # Absolute path
 ros2 run arena_training train_agent.py --config /path/to/my_config.yaml
+
+# Launch args for every env, as with arena train
+ros2 run arena_training train_agent.py world:=hospital_1
 ```
 
 Config resolution order:
@@ -105,7 +122,7 @@ Config resolution order:
 2. Relative path from current working directory
 3. Name only — looked up in `arena_training/configs/`
 
-Training metrics are logged to **Weights & Biases** automatically. Trained agents are saved to `agents/<agent_name>/` (`training_config.yaml` + `best_model.zip`).
+Training metrics are logged to **Weights & Biases** automatically. Trained agents are saved to `agents/<agent_name>/` (`training_config.yaml` + `best_model.zip`). `arena_cfg.general.env_worlds` in that `training_config.yaml` lists the world each env started in, as its env node gave it.
 
 ### Stopping a training
 

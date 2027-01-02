@@ -17,6 +17,7 @@ class GeneralCfg(BaseModel):
         lockstep_step_seconds (float): Sim seconds advanced per gym step under lockstep. Default is 0.0999.
         env_seed (int | None): Root of the episode seed stream, env i runs on run_seed "<env_seed>-<i>". None leaves it random.
         env_launch_args (list[list[str]]): Extra launch args per env, env i takes entry i modulo the list length (e.g. world or humansim.local_planner).
+        env_worlds (list[str]): World each env started in, empty when it did not answer, written by the trainer and never read.
         lanes (bool): One runtime per env, each on its own ROS domain that training.launch.py picks, stepped independently.
     """
 
@@ -33,6 +34,7 @@ class GeneralCfg(BaseModel):
     lockstep_step_seconds: float = Field(default=0.0999, gt=0)
     env_seed: int | None = None
     env_launch_args: list[list[str]] = Field(default_factory=list)
+    env_worlds: list[str] = Field(default_factory=list)
     lanes: bool = False
 
     @model_validator(mode="after")
